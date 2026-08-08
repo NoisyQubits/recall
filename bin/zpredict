@@ -1,0 +1,34 @@
+#!/usr/bin/env zsh
+set -euo pipefail
+thisdir=${0:A:h:h}
+source "$thisdir/zpredict.plugin.zsh"
+
+cmd=${1:-help}
+case $cmd in
+  version)
+    echo "zpredict $ZPREDICT_VERSION"
+    ;;
+  help)
+    cat <<EOF
+Usage: zpredict <command>
+
+Commands:
+  help      Show this help
+  version   Show version
+  doctor    Run a quick compatibility check (stub)
+EOF
+    ;;
+  doctor)
+    echo "ZPredict Doctor (basic)"
+    echo "[OK] zsh: $ZSH_VERSION"
+    if [[ -n "${terminfo[kf2]:-}" ]]; then
+      echo "[OK] F2 key capability detected"
+    else
+      echo "[WARN] F2 key capability not detected"
+    fi
+    ;;
+  *)
+    echo "Unknown command: $cmd" >&2
+    exit 2
+    ;;
+esac
