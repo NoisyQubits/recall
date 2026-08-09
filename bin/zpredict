@@ -1,34 +1,85 @@
 #!/usr/bin/env zsh
 set -euo pipefail
+
 thisdir=${0:A:h:h}
 source "$thisdir/zpredict.plugin.zsh"
+
+function _zpredict_cli_benchmark() {
+  typeset -g _ZPREDICT_BENCHMARK_TMP
+  _ZPREDICT_BENCHMARK_TMP=$(mktemp "${TMPDIR:-/tmp}/zpredict-benchmark.XXXXXX")
+  trap 'rm -f "$_ZPREDICT_BENCHMARK_TMP"' EXIT
+
+  print 'Hot-path benchmark: 10,000 history entries, 100 queries'
+  for i in {1..8000}; do
+    print -r -- "git status --porcelain $i" >> "$_ZPREDICT_BENCHMARK_TMP"
+  done
+  for i in {1..1000}; do
+    print -r -- "docker ps -a $i" >> "$_ZPREDICT_BENCHMARK_TMP"
+  done
+  for i in {1..1000}; do
+    print -r -- "cd ~/project$i" >> "$_ZPREDICT_BENCHMARK_TMP"
+  done
+
+  HISTFILE=$_ZPREDICT_BENCHMARK_TMP
+  zmodload zsh/datetime 2>/dev/null || true
+  local -a durations sorted
+  local -F start end elapsed
+  local -i q=0 ms=0 n=0 p95_index=0
+
+  _zpredict_invalidate_history_cache
+  for i in {1..3}; do
+    _zpredict_get_candidates 'git st' 5 >/dev/null
+  done
+  for (( q=1; q<=100; q++ )); do
+    case $(( q % 5 )) in
+      0) prefix='git s' ;;
+      1) prefix='git st' ;;
+      2) prefix='git status' ;;
+      3) prefix='do' ;;
+      4) prefix='cd ~' ;;
+    esac
+    start=$EPOCHREALTIME
+    _zpredict_get_candidates "$prefix" 5 >/dev/null
+    end=$EPOCHREALTIME
+    elapsed=$(( (end - start) * 1000.0 ))
+    ms=$elapsed
+    durations+=("$ms")
+  done
+
+  sorted=( ${(on)durations} )
+  n=${#sorted[@]}
+  p95_index=$(( (95 * n + 99) / 100 ))
+  print "history entries: 10000"
+  print "queries: 100"
+  print "median: ${sorted[$(( (n + 1) / 2 ))]} ms"
+  print "p95: ${sorted[$p95_index]} ms"
+  print "max: ${sorted[-1]} ms"
+}
 
 cmd=${1:-help}
 case $cmd in
   version)
-    echo "zpredict $ZPREDICT_VERSION"
+    print "recall $ZPREDICT_VERSION"
     ;;
   help)
-    cat <<EOF
-Usage: zpredict <command>
+    cat <<'EOF'
+Usage: recall <command> (the zpredict command remains available as a compatibility alias)
 
 Commands:
-  help      Show this help
-  version   Show version
-  doctor    Run a quick compatibility check (stub)
+  help       Show this help
+  version    Show version
+  doctor     Check Zsh, terminal, ZLE, and plugin compatibility
+  benchmark  Measure cached history prediction latency
 EOF
     ;;
   doctor)
-    echo "ZPredict Doctor (basic)"
-    echo "[OK] zsh: $ZSH_VERSION"
-    if [[ -n "${terminfo[kf2]:-}" ]]; then
-      echo "[OK] F2 key capability detected"
-    else
-      echo "[WARN] F2 key capability not detected"
-    fi
+    _zpredict_doctor_inlineview_checks
+    ;;
+  benchmark)
+    _zpredict_cli_benchmark
     ;;
   *)
-    echo "Unknown command: $cmd" >&2
+    print -u2 "Unknown command: $cmd"
     exit 2
     ;;
 esac

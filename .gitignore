@@ -6,5 +6,8 @@ logs/
 .cache/
 .vscode/
 .idea/
+dist/
+zpredict-*/
+recall-*/
 # debug helpers
 scripts/debug_scores.zsh

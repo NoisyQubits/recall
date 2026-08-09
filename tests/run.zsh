@@ -24,4 +24,18 @@ else
 	echo "[FAIL] regressions"; exit 1
 fi
 
+echo "[TEST] inline"
+if zsh "$thisdir/test_inline.zsh"; then
+	echo "[PASS] inline"
+else
+	echo "[FAIL] inline"; exit 1
+fi
+
+echo "[TEST] views"
+if zsh "$thisdir/test_views.zsh"; then
+	echo "[PASS] views"
+else
+	echo "[FAIL] views"; exit 1
+fi
+
 echo "All tests passed"

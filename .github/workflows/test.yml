@@ -7,7 +7,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Install Zsh
+        run: sudo apt-get update && sudo apt-get install -y zsh
       - name: Run syntax check
-        run: zsh -n zpredict.plugin.zsh || true
+        run: zsh -n zpredict.plugin.zsh bin/zpredict lib/*.zsh tests/*.zsh packaging/package.zsh
       - name: Run tests
         run: zsh tests/run.zsh
+      - name: Build release archive
+        run: zsh packaging/package.zsh
