@@ -7,9 +7,8 @@ by default. Up/Down selects a candidate, Enter executes the selected command,
 and Right Arrow accepts it without executing. Toggle to InlineView when you
 want a single ghost-text suggestion.
 
-The first Recall release keeps the existing `ZPREDICT_*` configuration names
-and `zpredict-*` widget names for compatibility with the working plugin.
-`recall-*` convenience names and the `recall` CLI are provided for new users.
+Configuration uses `RECALL_*` variables, internal helpers use `_recall_*`, and
+public ZLE widgets and shell helpers use the `recall-*` prefix.
 
 ## Try it from this checkout
 
@@ -39,8 +38,8 @@ zsh packaging/package.zsh
 Extract it and source the plugin from the extracted directory:
 
 ```zsh
-tar -xzf dist/recall-0.1.0.tar.gz
-source /absolute/path/to/recall-0.1.0/recall.plugin.zsh
+tar -xzf dist/recall-0.2.0.tar.gz
+source /absolute/path/to/recall-0.2.0/recall.plugin.zsh
 ```
 
 ## Install with Homebrew
@@ -60,20 +59,30 @@ configuration files automatically.
 Set values before sourcing the plugin:
 
 ```zsh
-ZPREDICT_MAX_RESULTS=7
-ZPREDICT_MIN_CHARS=2
-ZPREDICT_HISTORY_LIMIT=10000
-ZPREDICT_VIEW=list         # list or inline; ListView is the default
-ZPREDICT_DISABLE_ZSH_AUTOSUGGEST=true # keep ListView visible with that plugin
-ZPREDICT_CASE_SENSITIVE=false
+RECALL_MAX_RESULTS=7
+RECALL_MIN_CHARS=2
+RECALL_HISTORY_LIMIT=10000
+RECALL_VIEW=list         # list or inline; ListView is the default
+RECALL_DISABLE_ZSH_AUTOSUGGEST=true # keep ListView visible with that plugin
+RECALL_CASE_SENSITIVE=false
+# Theme-aware ZLE highlight specifications (no raw ANSI escapes):
+RECALL_INLINE_STYLE='faint'
+RECALL_LIST_STYLE='none'
+RECALL_SELECTED_STYLE='bg=8,fg=15,bold'
 # Mac-safe fallback; this is enabled by default.
-ZPREDICT_FALLBACK_KEY='^X'
+RECALL_FALLBACK_KEY='^X'
 # Equivalent friendly alias for an explicit toggle key:
-# ZPREDICT_TOGGLE_KEY='^X'
+# RECALL_TOGGLE_KEY='^X'
 # Optional terminal-profile sequence; the README explains the one-time mapping.
-# ZPREDICT_TERMINAL_KEY=$'\e[99~'
+# RECALL_TERMINAL_KEY=$'\e[99~'
 source /absolute/path/to/recall/recall.plugin.zsh
 ```
+
+Recall leaves list rows on the terminal's normal foreground. The selected `>`
+row uses the profile's powder-gray ANSI 8 background and bright-white ANSI 15
+text, keeping the foreground white in both light and dark profiles. Ghost text
+remains `faint`. The settings also accept explicit ZLE highlight specifications
+such as `fg=cyan` or `bg=blue,fg=white`. Set `NO_COLOR=1` to disable styling.
 
 The plugin does not bind Ctrl-R, change `PROMPT`/`RPROMPT`, or contact a network
 service. It only executes a command after you explicitly press Enter on a
@@ -83,7 +92,7 @@ bindings in the current interactive shell, run `recall-status`.
 
 Because zsh-autosuggestions and Recall both use ZLE's display suffix, Recall
 disables zsh-autosuggestions by default when it is installed. Set
-`ZPREDICT_DISABLE_ZSH_AUTOSUGGEST=false` if another setup must keep it enabled.
+`RECALL_DISABLE_ZSH_AUTOSUGGEST=false` if another setup must keep it enabled.
 
 ## macOS key input
 
@@ -97,7 +106,7 @@ used by another ZLE setup, configure the terminal-level shortcut once:
 3. Set Action to **Send Escape Sequence** and enter `[99~`.
 4. Start a new shell, source Recall, and run `recall-status`.
 
-The status output must show `zpredict-toggle-view` for the `terminal` binding in
+The status output must show `recall-toggle-view` for the `terminal` binding in
 `main`, `emacs`, `viins`, and `vicmd`. This is the same two-layer arrangement
 used by Windows Terminal and PSReadLine: the terminal converts a physical key
 into an input sequence, then the line editor maps that sequence to a command.
@@ -117,13 +126,13 @@ For a completely key-free test or override, run `recall-view inline`,
 | Escape | Clear prediction | Exit prediction display |
 | Enter | Normal Zsh behavior | Normal Zsh behavior |
 
-The optional widget `zpredict-accept-next-word` can be bound by the user, for
-example: `bindkey '^F' zpredict-accept-next-word`.
+The optional widget `recall-accept-next-word` can be bound by the user, for
+example: `bindkey '^F' recall-accept-next-word`.
 
-If ZPredict is already loaded, you can rebind an alternate toggle key directly:
+If Recall is already loaded, you can rebind an alternate toggle key directly:
 
 ```zsh
-ZPREDICT_FALLBACK_KEY='^G'
+RECALL_FALLBACK_KEY='^G'
 source /absolute/path/to/recall/recall.plugin.zsh
 ```
 

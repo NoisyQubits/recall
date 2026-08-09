@@ -4,7 +4,7 @@ set -u
 ZLE_VERSION=1
 zmodload zsh/zle 2>/dev/null || true
 HISTFILE=tests/fixtures/history.txt
-source ./zpredict.plugin.zsh
+source ./recall.plugin.zsh
 # capture prompt variables
 orig_PROMPT=${PROMPT-}
 orig_RPROMPT=${RPROMPT-}
@@ -14,36 +14,36 @@ echo "Manual InlineView simulation tests"
 # Test 1: Basic InlineView
 BUFFER="git sta"
 CURSOR=${#BUFFER}
-zpredict-line-pre-redraw
+recall-line-pre-redraw
 echo "[TEST1] BUFFER='${BUFFER}' POSTDISPLAY='${POSTDISPLAY}'"
 
 # Test 2: Accept simulation (pure helper)
-readbuf=( ${(ps:\x1F:)$( _zpredict_apply_accept "$BUFFER" "${_ZPREDICT_CURRENT_PREDICTION}" $CURSOR )} )
+readbuf=( ${(ps:\x1F:)$( _recall_apply_accept "$BUFFER" "${_RECALL_CURRENT_PREDICTION}" $CURSOR )} )
 echo "[TEST2] after accept helper newbuf='${readbuf[1]}' cursor='${readbuf[2]}'"
 
 # Test 3: Cursor safety (simulate cursor not at end)
 BUFFER="git sta"
 CURSOR=3
-readbuf2=( ${(ps:\x1F:)$( _zpredict_apply_accept "$BUFFER" "${_ZPREDICT_CURRENT_PREDICTION}" $CURSOR )} )
+readbuf2=( ${(ps:\x1F:)$( _recall_apply_accept "$BUFFER" "${_RECALL_CURRENT_PREDICTION}" $CURSOR )} )
 echo "[TEST3] cursor not-at-end: newbuf='${readbuf2[1]}' cursor='${readbuf2[2]}'"
 
 # Test 4: Backspace/edit
 BUFFER="git sta"
 CURSOR=${#BUFFER}
-zpredict-line-pre-redraw
+recall-line-pre-redraw
 before_postdisplay="$POSTDISPLAY"
 # backspace
 BUFFER="git st"
 CURSOR=${#BUFFER}
-zpredict-line-pre-redraw
+recall-line-pre-redraw
 after_postdisplay="$POSTDISPLAY"
 echo "[TEST4] before_postdisplay='${before_postdisplay}' after_postdisplay='${after_postdisplay}'"
 
 # Test 5: Ctrl+C (simulate by line-finish)
 BUFFER="git sta"
 CURSOR=${#BUFFER}
-zpredict-line-pre-redraw
-zpredict-line-finish
+recall-line-pre-redraw
+recall-line-finish
 echo "[TEST5] after finish POSTDISPLAY='${POSTDISPLAY}'"
 
 # Test 6: Powerlevel10k prompt untouched

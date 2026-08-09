@@ -2,7 +2,7 @@
 set -euo pipefail
 thisdir=${0:A:h}
 repo_root=$(cd "$thisdir/.." && pwd)
-source "$repo_root/zpredict.plugin.zsh"
+source "$repo_root/recall.plugin.zsh"
 source "$repo_root/lib/history.zsh"
 source "$repo_root/lib/ranking.zsh"
 
@@ -16,7 +16,7 @@ echo "Query: $query"
 results=()
 while IFS= read -r line; do
   results+=("$line")
-done <<< "$( zsh -c "source \"$repo_root/zpredict.plugin.zsh\"; source \"$repo_root/lib/ranking.zsh\"; HISTFILE=\"$fixture\"; _zpredict_get_candidates \"$query\" 5" )"
+done <<< "$( zsh -c "source \"$repo_root/recall.plugin.zsh\"; source \"$repo_root/lib/ranking.zsh\"; HISTFILE=\"$fixture\"; _recall_get_candidates \"$query\" 5" )"
 
 expected=(
   'git status'

@@ -1,8 +1,8 @@
-# ZPredict — PSReadLine-Style Predictive IntelliSense for Zsh
+# Recall — PSReadLine-Style Predictive IntelliSense for Zsh
 
 > **Coding Agent Implementation Specification**
 >
-> Working project name: `zpredict`
+> Working project name: `recall`
 >
 > Goal: build a standalone, open-source Zsh plugin that recreates the interaction model of PowerShell PSReadLine Predictive IntelliSense, especially the `InlineView` + `ListView` experience and `F2` switching, while remaining compatible with a modern macOS Zsh setup.
 
@@ -93,7 +93,7 @@ The developer's current shell setup contains tools such as:
 - fzf
 - zoxide
 
-`zsh-autosuggestions` is expected to conflict visually/functionally with ZPredict's InlineView. ZPredict must detect this and warn the user through `zpredict doctor`.
+`zsh-autosuggestions` is expected to conflict visually/functionally with Recall's InlineView. Recall must detect this and warn the user through `recall doctor`.
 
 Linux support is desirable and should be included when it does not complicate the macOS-first MVP.
 
@@ -150,7 +150,7 @@ An installer may print the exact `source ...` line the user should add manually.
 
 ## 3.4 Standalone
 
-ZPredict must work without:
+Recall must work without:
 
 - Oh My Zsh,
 - Powerlevel10k,
@@ -179,8 +179,8 @@ Version `0.1.0` must contain:
 - Powerlevel10k compatibility,
 - Oh My Zsh compatibility,
 - zsh-syntax-highlighting compatibility,
-- `zpredict doctor`,
-- `zpredict version`,
+- `recall doctor`,
+- `recall version`,
 - Homebrew-installable package,
 - tests,
 - README,
@@ -265,7 +265,7 @@ Right Arrow must behave exactly as the user's normal Zsh Right Arrow binding.
 Provide a ZLE widget:
 
 ```text
-zpredict-accept-next-word
+recall-accept-next-word
 ```
 
 It accepts only the next word/token from the current prediction.
@@ -275,7 +275,7 @@ Do not force a default binding if it causes compatibility problems.
 Document an example binding such as:
 
 ```zsh
-bindkey '^F' zpredict-accept-next-word
+bindkey '^F' recall-accept-next-word
 ```
 
 ---
@@ -298,7 +298,7 @@ Feedback CE LDRP-ITR ❯ git
 
 Requirements:
 
-- show between 1 and `ZPREDICT_MAX_RESULTS` results,
+- show between 1 and `RECALL_MAX_RESULTS` results,
 - default maximum: `7`,
 - selected item gets a visible marker,
 - selected item should have stronger highlighting,
@@ -342,7 +342,7 @@ $terminfo[kf2]
 If `terminfo[kf2]` is unavailable:
 
 - do not crash,
-- emit a diagnostic in `zpredict doctor`,
+- emit a diagnostic in `recall doctor`,
 - allow a custom key sequence.
 
 ---
@@ -556,7 +556,7 @@ above an extremely frequent unrelated command.
 Default:
 
 ```text
-ZPREDICT_MIN_CHARS=2
+RECALL_MIN_CHARS=2
 ```
 
 Do not fill the terminal with predictions when `BUFFER` is empty.
@@ -572,7 +572,7 @@ Whitespace-only input should produce no suggestions.
 Default:
 
 ```text
-ZPREDICT_HISTORY_LIMIT=10000
+RECALL_HISTORY_LIMIT=10000
 ```
 
 Do not scan an unbounded 100,000+ entry history file synchronously on every keystroke.
@@ -684,7 +684,7 @@ The chosen implementation must survive:
 
 # 17. Hooks
 
-Use `add-zle-hook-widget` where possible so ZPredict can coexist with other plugins.
+Use `add-zle-hook-widget` where possible so Recall can coexist with other plugins.
 
 Recommended hooks:
 
@@ -725,7 +725,7 @@ For keys such as Right Arrow, Up, and Down:
 
 1. preserve the user's existing widget,
 2. register a wrapper,
-3. call the original behavior when ZPredict does not need the key.
+3. call the original behavior when Recall does not need the key.
 
 Conceptual Right Arrow wrapper:
 
@@ -747,12 +747,12 @@ Use a clearly namespaced state.
 Example:
 
 ```text
-_ZPREDICT_VIEW
-_ZPREDICT_QUERY
-_ZPREDICT_CANDIDATES
-_ZPREDICT_SELECTED
-_ZPREDICT_CURRENT_PREDICTION
-_ZPREDICT_LAST_HISTORY_ID
+_RECALL_VIEW
+_RECALL_QUERY
+_RECALL_CANDIDATES
+_RECALL_SELECTED
+_RECALL_CURRENT_PREDICTION
+_RECALL_LAST_HISTORY_ID
 ```
 
 Do not pollute the global namespace with generic names such as:
@@ -767,24 +767,24 @@ selected
 All functions should be namespaced:
 
 ```text
-_zpredict_update
-_zpredict_history_candidates
-_zpredict_rank
-_zpredict_render_inline
-_zpredict_render_list
-_zpredict_accept
-_zpredict_next
-_zpredict_previous
+_recall_update
+_recall_history_candidates
+_recall_rank
+_recall_render_inline
+_recall_render_list
+_recall_accept
+_recall_next
+_recall_previous
 ```
 
 Public widgets:
 
 ```text
-zpredict-toggle-view
-zpredict-accept-suggestion
-zpredict-accept-next-word
-zpredict-next-suggestion
-zpredict-previous-suggestion
+recall-toggle-view
+recall-accept-suggestion
+recall-accept-next-word
+recall-next-suggestion
+recall-previous-suggestion
 ```
 
 ---
@@ -796,16 +796,16 @@ Use environment/global Zsh variables for `0.1.0`.
 Defaults:
 
 ```zsh
-: ${ZPREDICT_VIEW:=inline}
-: ${ZPREDICT_MAX_RESULTS:=7}
-: ${ZPREDICT_MIN_CHARS:=2}
-: ${ZPREDICT_HISTORY_LIMIT:=10000}
-: ${ZPREDICT_MATCH_MODE:=prefix}
-: ${ZPREDICT_CASE_SENSITIVE:=false}
-: ${ZPREDICT_SHOW_SOURCE:=true}
-: ${ZPREDICT_BIND_F2:=true}
-: ${ZPREDICT_RIGHT_ARROW_ACCEPT:=true}
-: ${ZPREDICT_WRAP_SELECTION:=true}
+: ${RECALL_VIEW:=inline}
+: ${RECALL_MAX_RESULTS:=7}
+: ${RECALL_MIN_CHARS:=2}
+: ${RECALL_HISTORY_LIMIT:=10000}
+: ${RECALL_MATCH_MODE:=prefix}
+: ${RECALL_CASE_SENSITIVE:=false}
+: ${RECALL_SHOW_SOURCE:=true}
+: ${RECALL_BIND_F2:=true}
+: ${RECALL_RIGHT_ARROW_ACCEPT:=true}
+: ${RECALL_WRAP_SELECTION:=true}
 ```
 
 Allow users to define them before sourcing the plugin.
@@ -813,9 +813,9 @@ Allow users to define them before sourcing the plugin.
 Example:
 
 ```zsh
-ZPREDICT_VIEW=list
-ZPREDICT_MAX_RESULTS=5
-source /path/to/zpredict.plugin.zsh
+RECALL_VIEW=list
+RECALL_MAX_RESULTS=5
+source /path/to/recall.plugin.zsh
 ```
 
 Later versions may expose `zstyle`, but do not make configuration unnecessarily complicated in MVP.
@@ -887,7 +887,7 @@ POWERLEVEL9K_*
 ~/.p10k.zsh
 ```
 
-ZPredict is a line-editor plugin, not a prompt plugin.
+Recall is a line-editor plugin, not a prompt plugin.
 
 ---
 
@@ -903,7 +903,7 @@ Recommended user configuration:
 
 ```zsh
 source $ZSH/oh-my-zsh.sh
-source "$(brew --prefix)/share/zpredict/zpredict.plugin.zsh"
+source "$(brew --prefix)/share/recall/recall.plugin.zsh"
 ```
 
 The plugin must also work without Oh My Zsh.
@@ -922,7 +922,7 @@ region_highlight
 
 array.
 
-If ZPredict adds highlighting, append its own regions and avoid deleting regions belonging to other plugins.
+If Recall adds highlighting, append its own regions and avoid deleting regions belonging to other plugins.
 
 ---
 
@@ -932,11 +932,11 @@ This overlaps directly with InlineView.
 
 Do not try to render two ghost suggestions simultaneously.
 
-`zpredict doctor` must detect likely loading of `zsh-autosuggestions` and report:
+`recall doctor` must detect likely loading of `zsh-autosuggestions` and report:
 
 ```text
 WARN: zsh-autosuggestions appears to be loaded.
-      It overlaps with ZPredict InlineView.
+      It overlaps with Recall InlineView.
       Disable zsh-autosuggestions for the closest PSReadLine experience.
 ```
 
@@ -948,13 +948,13 @@ Do not automatically edit the user's plugin list.
 
 Atuin should remain usable.
 
-ZPredict should **not bind Ctrl+R by default**.
+Recall should **not bind Ctrl+R by default**.
 
 That lets the user retain:
 
 ```text
 Ctrl+R -> Atuin history browser
-F2     -> ZPredict Inline/List toggle
+F2     -> Recall Inline/List toggle
 ```
 
 This is desirable.
@@ -976,8 +976,8 @@ Although `0.1.0` only requires History, design a small provider API so future pr
 Concept:
 
 ```zsh
-zpredict-register-provider "History" _zpredict_provider_history 100
-zpredict-register-provider "Completion" _zpredict_provider_completion 50
+recall-register-provider "History" _recall_provider_history 100
+recall-register-provider "Completion" _recall_provider_completion 50
 ```
 
 Provider receives the current command buffer and returns candidates.
@@ -1034,35 +1034,35 @@ unless escaping is implemented correctly.
 Homebrew installation should expose:
 
 ```bash
-zpredict
+recall
 ```
 
 Minimum commands:
 
 ```bash
-zpredict version
-zpredict doctor
-zpredict help
+recall version
+recall doctor
+recall help
 ```
 
 Optional:
 
 ```bash
-zpredict benchmark
+recall benchmark
 ```
 
 ---
 
-# 27. `zpredict doctor`
+# 27. `recall doctor`
 
 This command is important.
 
 Example:
 
 ```text
-$ zpredict doctor
+$ recall doctor
 
-ZPredict Doctor
+Recall Doctor
 
 [OK] zsh: 5.9
 [OK] terminal: xterm-256color
@@ -1089,7 +1089,7 @@ Doctor checks:
 - zsh-autosuggestions,
 - zsh-syntax-highlighting,
 - Atuin,
-- whether ZPredict appears sourced,
+- whether Recall appears sourced,
 - required ZLE module availability.
 
 Doctor must not modify configuration.
@@ -1101,13 +1101,13 @@ Doctor must not modify configuration.
 Use:
 
 ```text
-zpredict/
+recall/
 ├── README.md
 ├── LICENSE
 ├── CHANGELOG.md
-├── zpredict.plugin.zsh
+├── recall.plugin.zsh
 ├── bin/
-│   └── zpredict
+│   └── recall
 ├── lib/
 │   ├── config.zsh
 │   ├── state.zsh
@@ -1126,7 +1126,7 @@ zpredict/
 │       └── history.txt
 ├── packaging/
 │   └── homebrew/
-│       └── zpredict.rb
+│       └── recall.rb
 └── .github/
     └── workflows/
         └── test.yml
@@ -1134,7 +1134,7 @@ zpredict/
 
 Do not put the entire implementation into one 2,000-line `.zsh` file.
 
-`zpredict.plugin.zsh` should primarily bootstrap `lib/*`.
+`recall.plugin.zsh` should primarily bootstrap `lib/*`.
 
 ---
 
@@ -1143,13 +1143,13 @@ Do not put the entire implementation into one 2,000-line `.zsh` file.
 Document:
 
 ```bash
-git clone https://github.com/<OWNER>/zpredict.git ~/.zpredict
+git clone https://github.com/<OWNER>/recall.git ~/.recall
 ```
 
 Then:
 
 ```zsh
-source ~/.zpredict/zpredict.plugin.zsh
+source ~/.recall/recall.plugin.zsh
 ```
 
 Restart:
@@ -1167,14 +1167,14 @@ Initial release should support a custom Homebrew tap.
 Expected user experience:
 
 ```bash
-brew install <OWNER>/tap/zpredict
+brew install <OWNER>/tap/recall
 ```
 
 or:
 
 ```bash
 brew tap <OWNER>/tap
-brew install zpredict
+brew install recall
 ```
 
 Homebrew tap repository naming convention:
@@ -1192,7 +1192,7 @@ Example repository:
 Formula:
 
 ```text
-Formula/zpredict.rb
+Formula/recall.rb
 ```
 
 Reference:
@@ -1207,22 +1207,22 @@ The formula should:
 
 - download a tagged release tarball,
 - verify SHA-256,
-- install `zpredict.plugin.zsh`,
+- install `recall.plugin.zsh`,
 - install `lib/*`,
-- install `bin/zpredict`,
+- install `bin/recall`,
 - expose a stable share path,
 - print shell integration instructions.
 
 Desired installation path concept:
 
 ```text
-$(brew --prefix)/share/zpredict/zpredict.plugin.zsh
+$(brew --prefix)/share/recall/recall.plugin.zsh
 ```
 
 User setup:
 
 ```zsh
-source "$(brew --prefix)/share/zpredict/zpredict.plugin.zsh"
+source "$(brew --prefix)/share/recall/recall.plugin.zsh"
 ```
 
 Do not make the formula directly edit `.zshrc`.
@@ -1242,13 +1242,13 @@ Start:
 CLI:
 
 ```bash
-zpredict version
+recall version
 ```
 
 Output:
 
 ```text
-zpredict 0.1.0
+recall 0.1.0
 ```
 
 Tag releases:
@@ -1318,7 +1318,7 @@ g
 with:
 
 ```text
-ZPREDICT_MIN_CHARS=2
+RECALL_MIN_CHARS=2
 ```
 
 must return zero candidates.
@@ -1342,7 +1342,7 @@ User values defined before sourcing must not be overwritten.
 Every CI run must execute:
 
 ```bash
-zsh -n zpredict.plugin.zsh
+zsh -n recall.plugin.zsh
 ```
 
 and syntax-check all Zsh source files.
@@ -1365,9 +1365,9 @@ Steps:
 1. install/use Zsh,
 2. syntax validation,
 3. run logic tests,
-4. invoke `zpredict help`,
-5. invoke `zpredict version`,
-6. invoke non-destructive portions of `zpredict doctor`.
+4. invoke `recall help`,
+5. invoke `recall version`,
+6. invoke non-destructive portions of `recall doctor`.
 
 Do not require the developer's personal dotfiles in CI.
 
@@ -1450,7 +1450,7 @@ Ctrl+R still opens Atuin if the user configured Atuin.
 Create:
 
 ```bash
-zpredict benchmark
+recall benchmark
 ```
 
 if practical.
@@ -1554,7 +1554,7 @@ for sensitive files where applicable.
 Optional config:
 
 ```zsh
-ZPREDICT_DEBUG=false
+RECALL_DEBUG=false
 ```
 
 If enabled, debug output should go to a designated log file, not directly into the active ZLE display.
@@ -1593,7 +1593,7 @@ README must contain:
 9. Atuin coexistence,
 10. disabling `zsh-autosuggestions`,
 11. troubleshooting,
-12. `zpredict doctor`,
+12. `recall doctor`,
 13. uninstall,
 14. development,
 15. license.
@@ -1605,11 +1605,11 @@ README must contain:
 Use approximately:
 
 ```markdown
-# ZPredict
+# Recall
 
 PSReadLine-style Predictive IntelliSense for Zsh.
 
-ZPredict brings live command predictions, an inline ghost-text view,
+Recall brings live command predictions, an inline ghost-text view,
 a navigable prediction ListView, and F2 view switching to Zsh — without
 replacing your prompt or shell history tools.
 ```
@@ -1629,17 +1629,17 @@ Document the defaults clearly:
 | `Esc` | Clear prediction | Exit prediction list |
 | `Enter` | Normal Zsh behavior | Normal/safe Zsh behavior |
 
-If terminal-specific function-key behavior differs, `zpredict doctor` must explain it.
+If terminal-specific function-key behavior differs, `recall doctor` must explain it.
 
 ---
 
 # 46. Suggested Public Commands
 
 ```text
-zpredict help
-zpredict version
-zpredict doctor
-zpredict benchmark
+recall help
+recall version
+recall doctor
+recall benchmark
 ```
 
 Do not create dozens of subcommands for `0.1.0`.
@@ -1662,9 +1662,9 @@ Deliver:
 Acceptance:
 
 ```bash
-zsh -n zpredict.plugin.zsh
-zpredict version
-zpredict doctor
+zsh -n recall.plugin.zsh
+recall version
+recall doctor
 ```
 
 work.
@@ -1773,7 +1773,7 @@ Acceptance:
 A clean machine can run:
 
 ```bash
-brew install <OWNER>/tap/zpredict
+brew install <OWNER>/tap/recall
 ```
 
 and source the plugin.
@@ -1862,7 +1862,7 @@ Ctrl+R should remain available for Atuin's normal interactive search.
 
 PSReadLine can combine History with plugin predictors.
 
-A future ZPredict provider can expose Zsh completion candidates as predictions.
+A future Recall provider can expose Zsh completion candidates as predictions.
 
 ListView could then look like:
 
@@ -1890,18 +1890,18 @@ https://github.com/marlonrichert/zsh-autocomplete
 
 However:
 
-- ZPredict must not simply become a config preset for it,
+- Recall must not simply become a config preset for it,
 - do not require it,
 - do not copy large code sections without respecting its license and attribution,
-- focus ZPredict on PSReadLine-style predictive UX.
+- focus Recall on PSReadLine-style predictive UX.
 
-If the user already has `zsh-autocomplete`, `zpredict doctor` may warn about potentially overlapping live completion UI.
+If the user already has `zsh-autocomplete`, `recall doctor` may warn about potentially overlapping live completion UI.
 
 ---
 
 # 53. Compatibility With zsh-autosuggestions
 
-ZPredict InlineView intentionally overlaps with zsh-autosuggestions.
+Recall InlineView intentionally overlaps with zsh-autosuggestions.
 
 For the intended experience, recommend removing:
 
@@ -1947,7 +1947,7 @@ or system temp path.
 Run isolated tests conceptually with:
 
 ```bash
-HOME=/tmp/zpredict-test-home zsh -f
+HOME=/tmp/recall-test-home zsh -f
 ```
 
 Create fixture history instead of using the developer's personal command history for automated tests.
@@ -2025,8 +2025,8 @@ The release is done only when all are true:
 - [ ] Terminal resize does not permanently corrupt display.
 - [ ] No per-keystroke network calls.
 - [ ] Performance p95 is acceptable.
-- [ ] `zpredict doctor` works.
-- [ ] `zpredict version` works.
+- [ ] `recall doctor` works.
+- [ ] `recall version` works.
 - [ ] Tests pass on macOS and Linux.
 - [ ] README documents install/config/uninstall.
 - [ ] Homebrew formula installs a tagged release.
@@ -2039,7 +2039,7 @@ The release is done only when all are true:
 After installation:
 
 ```zsh
-source "$(brew --prefix)/share/zpredict/zpredict.plugin.zsh"
+source "$(brew --prefix)/share/recall/recall.plugin.zsh"
 ```
 
 User opens a new shell.
@@ -2050,7 +2050,7 @@ They type:
 ❯ ssh ser
 ```
 
-ZPredict shows:
+Recall shows:
 
 ```text
 ❯ ssh ser[ver.example.com]
@@ -2107,7 +2107,7 @@ For every milestone:
 Suggested commits:
 
 ```text
-chore: initialize zpredict project
+chore: initialize recall project
 feat: add zsh history parser and ranking
 feat: add inline prediction rendering
 feat: add prediction acceptance widgets
@@ -2133,7 +2133,7 @@ Start with **Milestone 1 and Milestone 2 only**.
 The first deliverable must:
 
 1. create the repository structure,
-2. create `zpredict.plugin.zsh`,
+2. create `recall.plugin.zsh`,
 3. create the CLI,
 4. implement config defaults,
 5. implement history parsing,
@@ -2193,7 +2193,7 @@ https://docs.brew.sh/How-to-Create-and-Maintain-a-Tap
 
 # 63. Final Product Statement
 
-**ZPredict is not a history search tool.**
+**Recall is not a history search tool.**
 
 It is a live, predictive command-line editing layer for Zsh inspired by PSReadLine Predictive IntelliSense.
 

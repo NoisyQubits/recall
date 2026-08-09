@@ -2,60 +2,83 @@
 set -euo pipefail
 thisdir=${0:A:h}
 repo_root=$(cd "$thisdir/.." && pwd)
-source "$repo_root/zpredict.plugin.zsh"
+source "$repo_root/recall.plugin.zsh"
 
-echo "Hot-path benchmark: building temporary history (10k entries)"
+print 'Hot-path benchmark: building temporary history (10k entries)'
 hist_tmp=$(mktemp)
 trap 'rm -f "$hist_tmp"' EXIT
 
-# build representative history: many git-* commands plus others
-for i in {1..8000}; do
-  printf 'git status --porcelain %s\n' "$i" >> "$hist_tmp"
-done
-for i in {1..1000}; do
-  printf 'docker ps -a %s\n' "$i" >> "$hist_tmp"
-done
-for i in {1..1000}; do
-  printf 'cd ~/project%s\n' "$i" >> "$hist_tmp"
-done
+{
+  for i in {1..8000}; do
+    print -r -- "git status --porcelain $i"
+  done
+  for i in {1..1000}; do
+    print -r -- "docker ps -a $i"
+  done
+  for i in {1..1000}; do
+    print -r -- "cd ~/project$i"
+  done
+} > "$hist_tmp"
 
-HISTFILE="$hist_tmp"
+HISTFILE=$hist_tmp
+zmodload zsh/datetime
 
-echo "Running warmup and 100 measured queries and measuring _zpredict_get_candidates latency"
-zmodload zsh/datetime 2>/dev/null || true
-typeset -a durations
-typeset -F start end elapsed_ms
+function benchmark() {
+  local label=$1
+  local iterations=$2
+  local operation=$3
+  local setup=${4:-}
+  local -a durations
+  local -i i p95_index
+  typeset -F 6 start elapsed_ms
 
-# warmup
-for i in {1..20}; do
-  _zpredict_get_candidates "git st" 5 >/dev/null
-done
+  for (( i=1; i<=iterations; i++ )); do
+    [[ -n "$setup" ]] && "$setup"
+    start=$EPOCHREALTIME
+    "$operation" >/dev/null
+    elapsed_ms=$(( (EPOCHREALTIME - start) * 1000.0 ))
+    durations+=("$elapsed_ms")
+  done
 
-for q in {1..100}; do
-  # pick a few representative prefixes cycling through
-  case $((q % 5)) in
-    0) prefix='git s' ;;
-    1) prefix='git st' ;;
-    2) prefix='git status' ;;
-    3) prefix='do' ;;
-    4) prefix='cd ~' ;;
-  esac
-  start=$EPOCHREALTIME
-  _zpredict_get_candidates "$prefix" 5 >/dev/null
-  end=$EPOCHREALTIME
-  # compute ms using floating arithmetic; convert to integer ms
-  (( elapsed_ms = (end - start) * 1000.0 ))
-  typeset -i im
-  (( im = elapsed_ms ))
-  durations+=$im
-done
+  durations=( ${(on)durations} )
+  p95_index=$(( (95 * iterations + 99) / 100 ))
+  print -r -- "$label (ms): median=${durations[$(( (iterations + 1) / 2 ))]} p95=${durations[$p95_index]} max=${durations[-1]}"
+}
 
-# compute median, p95, max using zsh sorting
-sorted=( ${(on)durations} )
-local -i n=${#sorted}
-median=${sorted[$(( (n+1)/2 ))]}
-p95_index=$(( (95*n + 99)/100 ))
-p95=${sorted[$p95_index]}
-max=${sorted[-1]}
+function bench_cold_update() {
+  _recall_invalidate_history_cache
+  _recall_update_prediction_for_buffer 'git st'
+}
 
-echo "Benchmark results (ms): median=$median p95=$p95 max=$max"
+function bench_warm_update() {
+  _recall_update_prediction_for_buffer 'git st'
+}
+
+function bench_cache_maintenance() {
+  BUFFER="git status --bench-${RANDOM}"
+  recall-line-finish
+}
+
+function setup_after_command() {
+  BUFFER="git status --bench-${RANDOM}"
+  recall-line-finish
+}
+
+function bench_after_command() {
+  _recall_update_prediction_for_buffer 'git st'
+}
+
+function bench_render() {
+  BUFFER='git st'
+  COLUMNS=100
+  region_highlight=()
+  _recall_render_list
+}
+
+print 'Measuring cold construction, normal typing, post-command typing, and rendering'
+benchmark 'cold update' 5 bench_cold_update
+_recall_update_prediction_for_buffer 'git st'
+benchmark 'warm update' 100 bench_warm_update
+benchmark 'cache maintenance on Enter' 100 bench_cache_maintenance
+benchmark 'first typing update after command' 100 bench_after_command setup_after_command
+benchmark 'list render' 100 bench_render

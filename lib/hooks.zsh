@@ -1,9 +1,9 @@
 #!/usr/bin/env zsh
 # ZLE hooks that keep prediction state synchronized with the editable buffer.
 
-function _zpredict_disable_overlapping_suggestions() {
-  [[ "${ZPREDICT_DISABLE_ZSH_AUTOSUGGEST:-true}" == true ]] || return 0
-  (( ${_ZPREDICT_AUTOSUGGEST_HANDLED:-0} )) && return 0
+function _recall_disable_overlapping_suggestions() {
+  [[ "${RECALL_DISABLE_ZSH_AUTOSUGGEST:-true}" == true ]] || return 0
+  (( ${_RECALL_AUTOSUGGEST_HANDLED:-0} )) && return 0
   if typeset -f _zsh_autosuggest_disable >/dev/null 2>&1; then
     # zsh-autosuggestions normally re-wraps ZLE widgets from a precmd hook.
     # Its documented manual-rebind mode is the stable way to stop that hook
@@ -18,7 +18,7 @@ function _zpredict_disable_overlapping_suggestions() {
     # autosuggestions leaves every modified widget wrapped after its public
     # disable function runs.  Those wrappers can swallow the redraw cycle,
     # even though they no longer fetch a suggestion. Restore their generated
-    # originals so ZPredict's line-pre-redraw hook runs normally. This is
+    # originals so Recall's line-pre-redraw hook runs normally. This is
     # idempotent: restored widgets no longer match the wrapper prefix.
     local widget binding descriptor count original
     local prefix=${ZSH_AUTOSUGGEST_ORIGINAL_WIDGET_PREFIX:-autosuggest-orig-}
@@ -32,18 +32,18 @@ function _zpredict_disable_overlapping_suggestions() {
         zle -A "$original" "$widget" 2>/dev/null || true
       fi
     done
-    typeset -g _ZPREDICT_AUTOSUGGEST_HANDLED=1
+    typeset -g _RECALL_AUTOSUGGEST_HANDLED=1
   fi
 }
 
-function _zpredict_make_redraw_hook_last() {
+function _recall_make_redraw_hook_last() {
   local -a current_hooks reordered
   local hook
   local -i max_index=0 index
   zstyle -a zle-line-pre-redraw widgets current_hooks 2>/dev/null || return 0
 
   for hook in "${current_hooks[@]}"; do
-    if [[ "${hook#*:}" == zpredict-line-pre-redraw ]]; then
+    if [[ "${hook#*:}" == recall-line-pre-redraw ]]; then
       continue
     fi
     reordered+=("$hook")
@@ -52,91 +52,107 @@ function _zpredict_make_redraw_hook_last() {
       (( index > max_index )) && max_index=$index
     fi
   done
-  reordered+=("$((max_index + 1)):zpredict-line-pre-redraw")
+  reordered+=("$((max_index + 1)):recall-line-pre-redraw")
   zstyle -- zle-line-pre-redraw widgets "${reordered[@]}"
 }
 
-function zpredict-line-init() {
+function recall-line-init() {
   # zsh-autosuggestions writes a ghost suffix to POSTDISPLAY.  Disable that
   # competing writer before the first redraw; this also works when the plugin
   # was sourced before autosuggestions and the function appeared later.
-  _zpredict_disable_overlapping_suggestions
+  _recall_disable_overlapping_suggestions
   # Prompt frameworks such as Powerlevel10k can add their redraw hook after
-  # ZPredict is sourced.  They may overwrite POSTDISPLAY, so keep ZPredict's
+  # Recall is sourced.  They may overwrite POSTDISPLAY, so keep Recall's
   # renderer last in the redraw chain.
-  _zpredict_make_redraw_hook_last
-  if typeset -f _zpredict_rebind_widgets >/dev/null 2>&1; then
-    _zpredict_rebind_widgets
+  _recall_make_redraw_hook_last
+  if typeset -f _recall_rebind_widgets >/dev/null 2>&1; then
+    _recall_rebind_widgets
   fi
-  _ZPREDICT_LAST_BUFFER=''
-  _ZPREDICT_QUERY=''
-  _ZPREDICT_CURRENT_PREDICTION=''
-  _ZPREDICT_CURRENT_SUFFIX=''
-  _ZPREDICT_STATUS_MESSAGE=''
-  _ZPREDICT_CANDIDATES=()
-  _ZPREDICT_RANKED_CANDIDATES=()
-  _ZPREDICT_SELECTED=1
-  _ZPREDICT_SUPPRESS_BUFFER=''
-  _zpredict_clear_postdisplay
+  _RECALL_LAST_BUFFER=''
+  _RECALL_QUERY=''
+  _RECALL_CURRENT_PREDICTION=''
+  _RECALL_CURRENT_SUFFIX=''
+  _RECALL_STATUS_MESSAGE=''
+  _RECALL_CANDIDATES=()
+  _RECALL_RANKED_CANDIDATES=()
+  _RECALL_SELECTED=1
+  _RECALL_SUPPRESS_BUFFER=''
+  _recall_clear_postdisplay
 }
 
-function zpredict-line-pre-redraw() {
+# Build the initial history index while the prompt is being prepared, before
+# ZLE starts accepting input. Subsequent commands update this cache
+# incrementally in line-finish, keeping cache construction off the typing path.
+function recall-precmd() {
+  if (( ! ${_RECALL_HISTORY_CACHE_LOADED:-0} )); then
+    _recall_load_history_cache "${HISTFILE:-$HOME/.zsh_history}"
+  fi
+}
+
+function recall-line-pre-redraw() {
   local buf=${BUFFER-}
 
   # An empty buffer is always a hard boundary: never leave the previous
   # query's candidates visible after the user backspaces to the prompt.
   if [[ -z "$buf" ]]; then
-    _zpredict_update_prediction_for_buffer ''
-    _ZPREDICT_SUPPRESS_BUFFER=''
-    _ZPREDICT_LAST_BUFFER=''
-  elif [[ "$buf" != "${_ZPREDICT_LAST_BUFFER-}" ]]; then
-    if [[ "$buf" == "${_ZPREDICT_SUPPRESS_BUFFER-}" ]]; then
-      _ZPREDICT_QUERY=$buf
+    _recall_update_prediction_for_buffer ''
+    _RECALL_SUPPRESS_BUFFER=''
+    _RECALL_LAST_BUFFER=''
+  elif [[ "$buf" != "${_RECALL_LAST_BUFFER-}" ]]; then
+    if [[ "$buf" == "${_RECALL_SUPPRESS_BUFFER-}" ]]; then
+      _RECALL_QUERY=$buf
     else
-      _ZPREDICT_SUPPRESS_BUFFER=''
-      _zpredict_update_prediction_for_buffer "$buf"
+      _RECALL_SUPPRESS_BUFFER=''
+      _recall_update_prediction_for_buffer "$buf"
     fi
-    _ZPREDICT_LAST_BUFFER=$buf
+    _RECALL_LAST_BUFFER=$buf
   fi
 
-  _zpredict_render_current_view
+  _recall_render_current_view
 }
 
-function zpredict-line-finish() {
-  _ZPREDICT_QUERY=''
-  _ZPREDICT_CURRENT_PREDICTION=''
-  _ZPREDICT_CURRENT_SUFFIX=''
-  _ZPREDICT_CANDIDATES=()
-  _ZPREDICT_RANKED_CANDIDATES=()
-  _ZPREDICT_SELECTED=1
-  _ZPREDICT_LAST_BUFFER=''
-  _ZPREDICT_SUPPRESS_BUFFER=''
-  _ZPREDICT_STATUS_MESSAGE=''
-  _zpredict_clear_postdisplay
-  # The command just entered is now available to the history file/database.
-  _zpredict_invalidate_history_cache
+function recall-line-finish() {
+  local finished_buffer=${BUFFER-}
+  _RECALL_QUERY=''
+  _RECALL_CURRENT_PREDICTION=''
+  _RECALL_CURRENT_SUFFIX=''
+  _RECALL_CANDIDATES=()
+  _RECALL_RANKED_CANDIDATES=()
+  _RECALL_SELECTED=1
+  _RECALL_LAST_BUFFER=''
+  _RECALL_SUPPRESS_BUFFER=''
+  _RECALL_STATUS_MESSAGE=''
+  _recall_clear_postdisplay
+  # Preserve a warm cache and update only the accepted command. Invalidating
+  # here used to make the next typed prefix rebuild the full history file.
+  _recall_record_history_command "$finished_buffer"
 }
 
 # Vi mode changes from viins to vicmd while a line is active.  A binding in
 # `main` does not cover that local keymap, so re-apply the configured keys when
 # ZLE changes modes.
-function zpredict-keymap-select() {
-  if typeset -f _zpredict_bind_configured_keys_for_map >/dev/null 2>&1; then
-    _zpredict_bind_configured_keys_for_map "${KEYMAP:-main}"
+function recall-keymap-select() {
+  if typeset -f _recall_bind_configured_keys_for_map >/dev/null 2>&1; then
+    _recall_bind_configured_keys_for_map "${KEYMAP:-main}"
   fi
 }
 
-if (( ${_ZPREDICT_ZLE_READY:-0} )); then
+if (( ${_RECALL_ZLE_READY:-0} )); then
   autoload -Uz add-zle-hook-widget
-  if (( ! ${_ZPREDICT_HOOKS_REGISTERED:-0} )); then
-    add-zle-hook-widget line-init zpredict-line-init
-    add-zle-hook-widget line-pre-redraw zpredict-line-pre-redraw
-    add-zle-hook-widget line-finish zpredict-line-finish
-    typeset -g _ZPREDICT_HOOKS_REGISTERED=1
+  autoload -Uz add-zsh-hook
+  if (( ! ${_RECALL_PRECMD_HOOK_REGISTERED:-0} )); then
+    add-zsh-hook precmd recall-precmd
+    typeset -g _RECALL_PRECMD_HOOK_REGISTERED=1
   fi
-  if (( ! ${_ZPREDICT_KEYMAP_HOOK_REGISTERED:-0} )); then
-    if add-zle-hook-widget keymap-select zpredict-keymap-select 2>/dev/null; then
-      typeset -g _ZPREDICT_KEYMAP_HOOK_REGISTERED=1
+  if (( ! ${_RECALL_HOOKS_REGISTERED:-0} )); then
+    add-zle-hook-widget line-init recall-line-init
+    add-zle-hook-widget line-pre-redraw recall-line-pre-redraw
+    add-zle-hook-widget line-finish recall-line-finish
+    typeset -g _RECALL_HOOKS_REGISTERED=1
+  fi
+  if (( ! ${_RECALL_KEYMAP_HOOK_REGISTERED:-0} )); then
+    if add-zle-hook-widget keymap-select recall-keymap-select 2>/dev/null; then
+      typeset -g _RECALL_KEYMAP_HOOK_REGISTERED=1
     fi
   fi
 fi

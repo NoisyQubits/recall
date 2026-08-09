@@ -1,7 +1,7 @@
 #!/usr/bin/env zsh
 set -euo pipefail
 thisdir=${0:A:h}
-echo "Running zpredict tests"
+echo "Running recall tests"
 
 echo "[TEST] history"
 if zsh "$thisdir/test_history.zsh"; then
