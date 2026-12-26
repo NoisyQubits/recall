@@ -30,6 +30,8 @@ function tm() { tmux -L "$socket" -f /dev/null "$@" }
 # start [zshrc line]...   Uses: hist (array), cols, rows, term, before (array)
 function start() {
   print -rl -- "${hist[@]}" > $home/.zsh_history
+  # Ubuntu runs compinit for every shell, and that can stop to ask a question.
+  print -r -- 'skip_global_compinit=1' > $home/.zshenv
   {
     print -rl -- "PROMPT='%% '" 'unsetopt PROMPT_SP' 'KEYTIMEOUT=10' \
       "HISTFILE=$home/.zsh_history HISTSIZE=1000 SAVEHIST=1000" "${before[@]}"
