@@ -4,13 +4,25 @@ on: [push, pull_request]
 
 jobs:
   tests:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: Install Zsh
-        run: sudo apt-get update && sudo apt-get install -y zsh
-      - name: Run syntax check
-        run: zsh -n recall.plugin.zsh bin/recall lib/*.zsh tests/*.zsh packaging/package.zsh
+      - name: Install Zsh and tmux
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update && sudo apt-get install -y zsh tmux
+          else
+            brew install tmux
+          fi
+      - name: Check syntax
+        run: |
+          for file in recall.plugin.zsh bin/recall lib/*.zsh tests/*.zsh packaging/package.zsh; do
+            zsh -n "$file"
+          done
       - name: Run tests
         run: zsh tests/run.zsh
       - name: Build release archive

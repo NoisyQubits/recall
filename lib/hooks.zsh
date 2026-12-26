@@ -1,158 +1,162 @@
-#!/usr/bin/env zsh
-# ZLE hooks that keep prediction state synchronized with the editable buffer.
+# Hooks that keep Recall in step with the shell and the line editor.
 
-function _recall_disable_overlapping_suggestions() {
-  [[ "${RECALL_DISABLE_ZSH_AUTOSUGGEST:-true}" == true ]] || return 0
-  (( ${_RECALL_AUTOSUGGEST_HANDLED:-0} )) && return 0
-  if typeset -f _zsh_autosuggest_disable >/dev/null 2>&1; then
-    # zsh-autosuggestions normally re-wraps ZLE widgets from a precmd hook.
-    # Its documented manual-rebind mode is the stable way to stop that hook
-    # from putting POSTDISPLAY back under another writer after each command.
-    if typeset -f _zsh_autosuggest_start >/dev/null 2>&1; then
-      typeset -g ZSH_AUTOSUGGEST_MANUAL_REBIND=1
-      autoload -Uz add-zsh-hook
-      add-zsh-hook -d precmd _zsh_autosuggest_start 2>/dev/null || true
-    fi
-    _zsh_autosuggest_disable
+typeset -gi _RECALL_ACTIVE=0
+typeset -gi _RECALL_TRAPS_INSTALLED=0
+typeset -gA _RECALL_USER_TRAPS
 
-    # autosuggestions leaves every modified widget wrapped after its public
-    # disable function runs.  Those wrappers can swallow the redraw cycle,
-    # even though they no longer fetch a suggestion. Restore their generated
-    # originals so Recall's line-pre-redraw hook runs normally. This is
-    # idempotent: restored widgets no longer match the wrapper prefix.
-    local widget binding descriptor count original
-    local prefix=${ZSH_AUTOSUGGEST_ORIGINAL_WIDGET_PREFIX:-autosuggest-orig-}
-    for widget in ${(k)widgets}; do
-      binding=${widgets[$widget]-}
-      [[ "$binding" == user:_zsh_autosuggest_bound_* ]] || continue
-      descriptor=${binding#user:_zsh_autosuggest_bound_}
-      count=${descriptor%%_*}
-      original="${prefix}${count}-${widget}"
-      if (( ${+widgets[$original]} )); then
-        zle -A "$original" "$widget" 2>/dev/null || true
-      fi
-    done
-    typeset -g _RECALL_AUTOSUGGEST_HANDLED=1
-  fi
+function _recall_register_zle_hooks() {
+  local hook
+  for hook in line-init line-pre-redraw line-finish isearch-update; do
+    # A later `zle -N zle-line-init` replaces the dispatcher. Adding the hook
+    # again restores it and keeps the other widget as one of its hooks.
+    [[ ${widgets[zle-$hook]-} == user:azhw:* ]] && (( $1 )) && continue
+    add-zle-hook-widget $hook recall-$hook
+  done
 }
 
-function _recall_make_redraw_hook_last() {
-  local -a current_hooks reordered
-  local hook
-  local -i max_index=0 index
-  zstyle -a zle-line-pre-redraw widgets current_hooks 2>/dev/null || return 0
+function _recall_activate() {
+  (( ! _RECALL_ACTIVE )) || return 0
+  [[ -o interactive && -o zle && ${TERM:-dumb} != dumb ]] || return 0
+  is-at-least 5.3 || return 0
+  zmodload zsh/zle zsh/terminfo 2>/dev/null || return 0
+  autoload -Uz add-zle-hook-widget add-zsh-hook
 
-  for hook in "${current_hooks[@]}"; do
-    if [[ "${hook#*:}" == recall-line-pre-redraw ]]; then
-      continue
-    fi
-    reordered+=("$hook")
-    if [[ "$hook" =~ '^([0-9]+):' ]]; then
-      index=${match[1]}
-      (( index > max_index )) && max_index=$index
+  local widget
+  for widget in line-init line-pre-redraw line-finish isearch-update \
+    accept-suggestion accept-next-word next-suggestion previous-suggestion \
+    toggle-view escape yield clear refresh; do
+    zle -N recall-$widget
+  done
+  _recall_register_zle_hooks 0
+  add-zsh-hook precmd recall-precmd
+  _recall_disable_overlapping_suggestions
+  _RECALL_ACTIVE=1
+}
+
+# Other prompt and highlighting plugins may add redraw hooks after Recall.
+# Run last, so that offsets are computed from the final BUFFER.
+function _recall_make_redraw_hook_last() {
+  local -a hooks others
+  zstyle -a zle-line-pre-redraw widgets hooks || return 0
+  [[ ${hooks[-1]} == *:recall-line-pre-redraw ]] && return 0
+  others=( "${(@)hooks:#*:recall-line-pre-redraw}" )
+  local -i last=${${others[-1]-0}%%:*}
+  zstyle -- zle-line-pre-redraw widgets "${others[@]}" "$(( last + 1 )):recall-line-pre-redraw"
+}
+
+# ZLE offers no hook for Ctrl-C or for a resize, and without one the old list
+# is left on the screen. Recall's traps exist only while a line is being edited,
+# so they never affect commands, functions or loops that the user runs. A trap
+# that is already set still runs afterwards.
+
+# Set REPLY to the command of a `trap '...' SIGNAL` trap, or fail.
+function _recall_read_trap() {
+  local listing
+  local -a words
+  # `trap` shows nothing useful in a subshell, so read it through a file.
+  () { trap >| $1; listing=$(<$1) } =(:)
+  words=( "${(@z)listing}" )
+  local -i at
+  for (( at = 4; at <= ${#words}; at++ )); do
+    if [[ ${words[at]} == $1 && ${words[at-2]} == -- && ${words[at-3]} == trap ]]; then
+      REPLY=${(Q)words[at-1]}
+      return 0
     fi
   done
-  reordered+=("$((max_index + 1)):recall-line-pre-redraw")
-  zstyle -- zle-line-pre-redraw widgets "${reordered[@]}"
+  return 1
+}
+
+function _recall_install_traps() {
+  (( ! _RECALL_TRAPS_INSTALLED )) || return 0
+  _RECALL_TRAPS_INSTALLED=1
+  _RECALL_USER_TRAPS=()
+  local signal widget action REPLY
+  for signal widget in INT recall-clear WINCH recall-refresh; do
+    [[ $signal == INT ]] && _recall_hook_powerlevel10k && continue
+    action="zle && zle $widget && zle -R; "
+    if (( ${+functions[TRAP$signal]} )); then
+      _RECALL_USER_TRAPS[$signal]=function
+      functions[_recall_user_trap_$signal]=${functions[TRAP$signal]}
+      # Only an explicit `return` tells zsh whether to abort the line.
+      action+="_recall_user_trap_$signal \"\$@\"; return \$?"
+    elif _recall_read_trap $signal; then
+      # An empty command means the signal is ignored.
+      [[ -n $REPLY ]] || continue
+      _RECALL_USER_TRAPS[$signal]=string
+      _RECALL_USER_TRAPS[$signal-text]=$REPLY
+      # Run it from a function rather than extending the string: zsh crashes
+      # when a string trap calls a widget outside of any function. Unlike a
+      # function, a string trap that just ends counts as having succeeded.
+      action+=$REPLY$'\n''return 0'
+    elif [[ $signal == INT ]]; then
+      action+='return $(( 128 + $1 ))'
+    else
+      action+='return 0'
+    fi
+    functions[TRAP$signal]=$action
+  done
+}
+
+# Put things back, unless something else has replaced the trap in the meantime.
+function _recall_remove_traps() {
+  (( _RECALL_TRAPS_INSTALLED )) || return 0
+  _RECALL_TRAPS_INSTALLED=0
+  local signal
+  for signal in INT WINCH; do
+    [[ ${functions[TRAP$signal]-} == *'zle recall-'* ]] || continue
+    unfunction TRAP$signal
+    case ${_RECALL_USER_TRAPS[$signal]-} in
+      function)
+        functions[TRAP$signal]=${functions[_recall_user_trap_$signal]}
+        unfunction _recall_user_trap_$signal
+        ;;
+      string) trap -- "${_RECALL_USER_TRAPS[$signal-text]}" $signal ;;
+    esac
+  done
+}
+
+function recall-precmd() {
+  # line-finish does not run after Ctrl-C.
+  _recall_remove_traps
+  _recall_register_zle_hooks 1
+  _recall_history_is_stale && _recall_load_history
+  return 0
 }
 
 function recall-line-init() {
-  # zsh-autosuggestions writes a ghost suffix to POSTDISPLAY.  Disable that
-  # competing writer before the first redraw; this also works when the plugin
-  # was sourced before autosuggestions and the function appeared later.
+  # Not in vared, select, or the later lines of an unfinished command.
+  [[ $CONTEXT == start ]] || return 0
+  _recall_reset_state
+  _RECALL_LAST_HISTNO=$HISTNO
+  _recall_resolve_styles
   _recall_disable_overlapping_suggestions
-  # Prompt frameworks such as Powerlevel10k can add their redraw hook after
-  # Recall is sourced.  They may overwrite POSTDISPLAY, so keep Recall's
-  # renderer last in the redraw chain.
   _recall_make_redraw_hook_last
-  if typeset -f _recall_rebind_widgets >/dev/null 2>&1; then
-    _recall_rebind_widgets
-  fi
-  _RECALL_LAST_BUFFER=''
-  _RECALL_QUERY=''
-  _RECALL_CURRENT_PREDICTION=''
-  _RECALL_CURRENT_SUFFIX=''
-  _RECALL_STATUS_MESSAGE=''
-  _RECALL_CANDIDATES=()
-  _RECALL_RANKED_CANDIDATES=()
-  _RECALL_SELECTED=1
-  _RECALL_SUPPRESS_BUFFER=''
-  _recall_clear_postdisplay
-}
-
-# Build the initial history index while the prompt is being prepared, before
-# ZLE starts accepting input. Subsequent commands update this cache
-# incrementally in line-finish, keeping cache construction off the typing path.
-function recall-precmd() {
-  if (( ! ${_RECALL_HISTORY_CACHE_LOADED:-0} )); then
-    _recall_load_history_cache "${HISTFILE:-$HOME/.zsh_history}"
-  fi
+  _recall_bind_keys
+  _recall_sync_history
+  _recall_install_traps
 }
 
 function recall-line-pre-redraw() {
-  local buf=${BUFFER-}
+  [[ $CONTEXT == start ]] || return 0
+  # More input is already waiting, so nobody would see this result.
+  (( PENDING || KEYS_QUEUED_COUNT )) && return 0
 
-  # An empty buffer is always a hard boundary: never leave the previous
-  # query's candidates visible after the user backspaces to the prompt.
-  if [[ -z "$buf" ]]; then
-    _recall_update_prediction_for_buffer ''
-    _RECALL_SUPPRESS_BUFFER=''
-    _RECALL_LAST_BUFFER=''
-  elif [[ "$buf" != "${_RECALL_LAST_BUFFER-}" ]]; then
-    if [[ "$buf" == "${_RECALL_SUPPRESS_BUFFER-}" ]]; then
-      _RECALL_QUERY=$buf
-    else
-      _RECALL_SUPPRESS_BUFFER=''
-      _recall_update_prediction_for_buffer "$buf"
-    fi
-    _RECALL_LAST_BUFFER=$buf
+  # Walking through history must not open a list that then captures Up/Down.
+  if (( HISTNO != _RECALL_LAST_HISTNO )); then
+    _RECALL_LAST_HISTNO=$HISTNO
+    _recall_suppress
   fi
+  _recall_update
+  _recall_render
+}
 
-  _recall_render_current_view
+function recall-isearch-update() {
+  _recall_erase
 }
 
 function recall-line-finish() {
-  local finished_buffer=${BUFFER-}
-  _RECALL_QUERY=''
-  _RECALL_CURRENT_PREDICTION=''
-  _RECALL_CURRENT_SUFFIX=''
-  _RECALL_CANDIDATES=()
-  _RECALL_RANKED_CANDIDATES=()
-  _RECALL_SELECTED=1
-  _RECALL_LAST_BUFFER=''
-  _RECALL_SUPPRESS_BUFFER=''
-  _RECALL_STATUS_MESSAGE=''
-  _recall_clear_postdisplay
-  # Preserve a warm cache and update only the accepted command. Invalidating
-  # here used to make the next typed prefix rebuild the full history file.
-  _recall_record_history_command "$finished_buffer"
+  [[ $CONTEXT == start ]] || return 0
+  _recall_erase
+  _recall_reset_state
+  _recall_remove_traps
 }
-
-# Vi mode changes from viins to vicmd while a line is active.  A binding in
-# `main` does not cover that local keymap, so re-apply the configured keys when
-# ZLE changes modes.
-function recall-keymap-select() {
-  if typeset -f _recall_bind_configured_keys_for_map >/dev/null 2>&1; then
-    _recall_bind_configured_keys_for_map "${KEYMAP:-main}"
-  fi
-}
-
-if (( ${_RECALL_ZLE_READY:-0} )); then
-  autoload -Uz add-zle-hook-widget
-  autoload -Uz add-zsh-hook
-  if (( ! ${_RECALL_PRECMD_HOOK_REGISTERED:-0} )); then
-    add-zsh-hook precmd recall-precmd
-    typeset -g _RECALL_PRECMD_HOOK_REGISTERED=1
-  fi
-  if (( ! ${_RECALL_HOOKS_REGISTERED:-0} )); then
-    add-zle-hook-widget line-init recall-line-init
-    add-zle-hook-widget line-pre-redraw recall-line-pre-redraw
-    add-zle-hook-widget line-finish recall-line-finish
-    typeset -g _RECALL_HOOKS_REGISTERED=1
-  fi
-  if (( ! ${_RECALL_KEYMAP_HOOK_REGISTERED:-0} )); then
-    if add-zle-hook-widget keymap-select recall-keymap-select 2>/dev/null; then
-      typeset -g _RECALL_KEYMAP_HOOK_REGISTERED=1
-    fi
-  fi
-fi

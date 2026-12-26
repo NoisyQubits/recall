@@ -1,307 +1,253 @@
-#!/usr/bin/env zsh
-# ZLE widgets and keymap wrappers for InlineView and ListView.
+# Key bindings and the parts of the widgets that belong to Recall.
+#
+# A `_recall_do_*` function returns 0 when it handled the key. Otherwise the
+# widget in delegate.zsh runs whatever the key was bound to before.
 
-typeset -gA _RECALL_ORIGINAL_WIDGETS
-typeset -ga _RECALL_STANDARD_KEYMAPS
-_RECALL_STANDARD_KEYMAPS=(main emacs viins vicmd)
-typeset -g _RECALL_RIGHT_KEY=${terminfo[kcuf1]-$'\e[C'}
-typeset -g _RECALL_UP_KEY=${terminfo[kcuu1]-$'\e[A'}
-typeset -g _RECALL_DOWN_KEY=${terminfo[kcud1]-$'\e[B'}
-typeset -g _RECALL_ESCAPE_KEY=$'\e'
+typeset -gA _RECALL_KEYS        # key sequence -> Recall widget
+typeset -gA _RECALL_ORIGINALS   # "keymap key" -> widget bound before Recall
+typeset -gA _RECALL_FIRST       # the same, as first seen
+typeset -g  _RECALL_MAIN_KEYMAP=main
+typeset -g  _RECALL_DELEGATE=''
+typeset -gA _RECALL_FALLBACKS=(
+  recall-accept-suggestion   forward-char
+  recall-accept-next-word    forward-word
+  recall-previous-suggestion up-line-or-history
+  recall-next-suggestion     down-line-or-history
+)
 
-function _recall_widget_map() {
-  REPLY=${KEYMAP:-main}
-}
-
-function _recall_capture_original_widget() {
-  local name=$1
-  local key=$2
-  local fallback=$3
-  local map binding widget map_key
-  for map in "${_RECALL_STANDARD_KEYMAPS[@]}"; do
-    binding=$(bindkey -M "$map" "$key" 2>/dev/null) || binding=''
-    if [[ "$binding" == *' '* ]]; then
-      widget=${binding##* }
-    else
-      widget=$fallback
-    fi
-    [[ -z "$widget" || "$widget" == recall-* ]] && widget=$fallback
-    map_key="${map}:${name}"
-    _RECALL_ORIGINAL_WIDGETS[$map_key]=$widget
+function _recall_add_keys() {
+  local widget=$1 key
+  shift
+  for key in "$@"; do
+    # Accept bindkey notation (^X, \e[99~), but store the actual bytes because
+    # that is what $KEYS contains.
+    [[ -n $key ]] && _RECALL_KEYS[${(g:ceo:)key}]=$widget
   done
 }
 
-function _recall_delegate_widget() {
-  local name=$1
-  local map=${KEYMAP:-main}
-  local map_key="${map}:${name}"
-  local widget=${_RECALL_ORIGINAL_WIDGETS[$map_key]-}
-  if [[ -z "$widget" ]]; then
-    widget=${_RECALL_ORIGINAL_WIDGETS[main:$name]-forward-char}
+function _recall_define_keys() {
+  _recall_unbind_keys
+  _RECALL_KEYS=()
+  zmodload zsh/terminfo 2>/dev/null
+
+  # Terminals switch between the normal and application cursor sequences.
+  _recall_add_keys recall-previous-suggestion "${terminfo[kcuu1]-}" '\e[A' '\eOA'
+  _recall_add_keys recall-next-suggestion "${terminfo[kcud1]-}" '\e[B' '\eOB'
+  _recall_is_true "$RECALL_RIGHT_ARROW_ACCEPT" \
+    && _recall_add_keys recall-accept-suggestion "${terminfo[kcuf1]-}" '\e[C' '\eOC'
+  _recall_is_true "$RECALL_BIND_ESCAPE" && _recall_add_keys recall-escape '\e' '\e\e'
+  _recall_is_true "$RECALL_BIND_TAB" && _recall_add_keys recall-yield '^I'
+  _recall_add_keys recall-yield '^G'
+
+  if _recall_is_true "$RECALL_BIND_F2"; then
+    if [[ -n ${RECALL_TOGGLE_KEY:-${RECALL_F2_KEY-}} ]]; then
+      _recall_add_keys recall-toggle-view "${RECALL_TOGGLE_KEY:-$RECALL_F2_KEY}"
+    else
+      _recall_add_keys recall-toggle-view "${terminfo[kf2]-}" '\eOQ' '\e[12~'
+    fi
   fi
-  zle "$widget"
-}
-
-function _recall_after_buffer_change() {
-  _RECALL_CURRENT_PREDICTION=''
-  _RECALL_CURRENT_SUFFIX=''
-  _RECALL_STATUS_MESSAGE=''
-  _RECALL_CANDIDATES=()
-  _RECALL_RANKED_CANDIDATES=()
-  _RECALL_SELECTED=1
-  _RECALL_SUPPRESS_BUFFER=${BUFFER-}
-  _RECALL_LAST_BUFFER=${BUFFER-}
-  _RECALL_QUERY=${BUFFER-}
-  _recall_clear_postdisplay
-}
-
-function recall-accept-suggestion() {
-  local prediction=${_RECALL_CURRENT_PREDICTION-}
-  if [[ "${RECALL_RIGHT_ARROW_ACCEPT:-true}" != true ]] \
-    || [ -z "$prediction" ] || (( CURSOR != ${#BUFFER} )); then
-    _recall_delegate_widget right
-    return
-  fi
-
-  BUFFER=$prediction
-  CURSOR=${#BUFFER}
-  _recall_after_buffer_change
-  zle redisplay
-}
-
-# Enter accepts the highlighted ListView row before invoking the real
-# accept-line widget, so the selected command—not the typed prefix—is what
-# actually executes.
-function recall-accept-line() {
-  local prediction=${_RECALL_CURRENT_PREDICTION-}
-  if [[ "${_RECALL_VIEW:-list}" == list ]] \
-    && (( ${#_RECALL_CANDIDATES[@]} > 0 )) \
-    && [ -n "$prediction" ] \
-    && (( CURSOR == ${#BUFFER} )); then
-    BUFFER=$prediction
-    CURSOR=${#BUFFER}
-    _recall_after_buffer_change
-  fi
-  _recall_delegate_widget accept
-}
-
-function _recall_move_selection() {
-  local -i delta=${1:-0}
-  local -i count=${#_RECALL_CANDIDATES[@]}
-  local -i next
-  (( count == 0 )) && return 1
-  next=$(( _RECALL_SELECTED + delta ))
-  if [[ "${RECALL_WRAP_SELECTION:-true}" == true ]]; then
-    (( next < 1 )) && next=count
-    (( next > count )) && next=1
-  else
-    (( next < 1 )) && next=1
-    (( next > count )) && next=count
-  fi
-  _RECALL_SELECTED=$next
-  _RECALL_CURRENT_PREDICTION=${_RECALL_CANDIDATES[$next]}
-  _recall_compute_suffix "${BUFFER-}" "${_RECALL_CURRENT_PREDICTION}" >/dev/null
-  _RECALL_CURRENT_SUFFIX=$REPLY
+  _recall_is_true "$RECALL_BIND_FALLBACK" \
+    && _recall_add_keys recall-toggle-view "$RECALL_FALLBACK_KEY"
+  _recall_is_true "$RECALL_BIND_TERMINAL" \
+    && _recall_add_keys recall-toggle-view "$RECALL_TERMINAL_KEY"
   return 0
 }
 
-function recall-next-suggestion() {
-  if [[ "${_RECALL_VIEW:-list}" == list ]] \
-    && (( ${#_RECALL_CANDIDATES[@]} > 0 )); then
-    _recall_move_selection 1
-    _recall_render_list
-    zle redisplay
-  else
-    _recall_delegate_widget down
-  fi
+# Take over the configured keys, remembering what each one did. This runs for
+# every prompt, so bindings made after Recall was loaded, and `bindkey -v`, are
+# picked up too. All lookups share a single fork.
+function _recall_bind_keys() {
+  local map key slot wanted bound
+  local -a slots found
+  for map in emacs viins vicmd main; do
+    for key in "${(@k)_RECALL_KEYS}"; do
+      # In command mode there is nothing on screen to dismiss.
+      [[ $map == vicmd && ${_RECALL_KEYS[$key]} == recall-(escape|yield) ]] && continue
+      slots+=( "$map" "$key" )
+    done
+  done
+  found=( "${(@f)$(
+    bindkey -lL main
+    for map key in "${slots[@]}"; do
+      bindkey -M $map -- "$key" 2>/dev/null || print -r -- missing
+    done
+  )}" )
+  (( ${#found} == ${#slots} / 2 + 1 )) || return 0
+
+  _RECALL_MAIN_KEYMAP=main
+  [[ ${found[1]} == 'bindkey -A '(emacs|viins|vicmd)' main' ]] \
+    && _RECALL_MAIN_KEYMAP=${${(z)found[1]}[3]}
+  shift found
+
+  for map key in "${slots[@]}"; do
+    bound=${found[1]##* }
+    shift found
+    wanted=${_RECALL_KEYS[$key]}
+    [[ $bound == missing || $bound == recall-* ]] && continue
+    # `bindkey -s` macros cannot be called later, so do not take those over.
+    [[ $bound == *\" && $wanted != recall-toggle-view ]] && continue
+    slot="$map $key"
+    _RECALL_ORIGINALS[$slot]=$bound
+    (( ${+_RECALL_FIRST[$slot]} )) || _RECALL_FIRST[$slot]=$bound
+    bindkey -M $map -- "$key" $wanted
+  done
 }
 
-function recall-previous-suggestion() {
-  if [[ "${_RECALL_VIEW:-list}" == list ]] \
-    && (( ${#_RECALL_CANDIDATES[@]} > 0 )); then
-    _recall_move_selection -1
-    _recall_render_list
-    zle redisplay
-  else
-    _recall_delegate_widget up
-  fi
+function _recall_unbind_keys() {
+  local slot map key widget
+  for slot widget in "${(@kv)_RECALL_ORIGINALS}"; do
+    map=${slot%% *} key=${slot#* }
+    if [[ $widget == undefined-key || $widget == *\" ]]; then
+      bindkey -M $map -r -- "$key"
+    else
+      bindkey -M $map -- "$key" $widget
+    fi
+  done
+  _RECALL_ORIGINALS=()
 }
 
-function recall-toggle-view() {
-  if [[ "${_RECALL_VIEW:-list}" == list ]]; then
-    _RECALL_VIEW=inline
-  else
-    _RECALL_VIEW=list
+# Set _RECALL_DELEGATE to the widget that $KEYS ran before Recall.
+function _recall_find_delegate() {
+  local widget=$1 nested=$2 map=${KEYMAP:-main}
+  [[ $map == main ]] && map=$_RECALL_MAIN_KEYMAP
+  local slot="$map $KEYS"
+  _RECALL_DELEGATE=${_RECALL_ORIGINALS[$slot]-}
+  # Another plugin wrapped our widget and we then wrapped theirs. Break the
+  # loop by going to the binding from before either of them.
+  (( nested )) && _RECALL_DELEGATE=${_RECALL_FIRST[$slot]-}
+  if [[ -z $_RECALL_DELEGATE || $_RECALL_DELEGATE == undefined-key ]] \
+    || (( ! ${+widgets[$_RECALL_DELEGATE]} )) \
+    || { (( nested )) && [[ $_RECALL_DELEGATE == ${_RECALL_ORIGINALS[$slot]-} ]] }; then
+    _RECALL_DELEGATE=${_RECALL_FALLBACKS[$widget]-}
   fi
-
-  if [[ "${_RECALL_QUERY-}" != "${BUFFER-}" ]] \
-    || (( ${#_RECALL_CANDIDATES[@]} == 0 )); then
-    _recall_update_prediction_for_buffer "${BUFFER-}"
-    _RECALL_LAST_BUFFER=${BUFFER-}
-  fi
-  _recall_render_current_view
-  if (( ${#_RECALL_CANDIDATES[@]} > 0 )); then
-    _RECALL_STATUS_MESSAGE="Recall: ${_RECALL_VIEW} (${#_RECALL_CANDIDATES[@]} matches)"
-  else
-    _RECALL_STATUS_MESSAGE="Recall: ${_RECALL_VIEW} (no matching history for this prefix)"
-  fi
-  zle -M "${_RECALL_STATUS_MESSAGE} [${KEYMAP:-main}]"
-  zle redisplay
+  [[ -n $_RECALL_DELEGATE ]]
 }
 
-# Command-mode alternative for terminals where no convenient key reaches ZLE.
-# It also makes it possible to verify the view independently of key delivery:
-# run `recall-view inline` or `recall-view list` at a normal shell prompt.
+function _recall_do_accept() {
+  [[ $CONTEXT == start ]] && (( CURSOR == ${#BUFFER} )) || return 1
+  _recall_update
+  _recall_is_visible || return 1
+  if (( ! _RECALL_SELECTED )); then
+    local REPLY
+    _recall_current_view
+    # Ghost text is only shown for a match in the same case.
+    [[ $REPLY == list || ${_RECALL_CANDIDATES[1]} == "$BUFFER"* ]] || return 1
+    BUFFER=${_RECALL_CANDIDATES[1]}
+    CURSOR=${#BUFFER}
+  fi
+  _recall_suppress
+}
+
+function _recall_do_accept_word() {
+  [[ $CONTEXT == start ]] && (( CURSOR == ${#BUFFER} && ! _RECALL_SELECTED )) || return 1
+  _recall_update
+  _recall_is_visible || return 1
+  local candidate=${_RECALL_CANDIDATES[1]}
+  local rest=${candidate[$(( ${#BUFFER} + 1 )),-1]}
+  local after=${rest##[[:space:]]#[^[:space:]]##}
+  BUFFER=${candidate[1,$(( ${#candidate} - ${#after} ))]}
+  CURSOR=${#BUFFER}
+}
+
+# Move through the list. The selected command is placed in BUFFER, so Enter
+# always runs exactly what is on the command line. Position 0 is what the user
+# typed. Down enters the list from there, while Up keeps its normal meaning, so
+# history is always one key away.
+function _recall_do_select() {
+  local -i step=$1 count next
+  local REPLY
+  [[ $CONTEXT == start ]] || return 1
+  _recall_update
+  _recall_is_visible || return 1
+  count=${#_RECALL_CANDIDATES}
+  _recall_current_view
+  [[ $REPLY == list ]] || return 1
+
+  next=$(( _RECALL_SELECTED + step ))
+  (( next >= 0 )) || return 1
+  if (( next > count )); then
+    next=$count
+    _recall_is_true "$RECALL_WRAP_SELECTION" && next=0
+  fi
+  _RECALL_SELECTED=$next
+  if (( next )); then
+    BUFFER=${_RECALL_CANDIDATES[next]}
+  else
+    BUFFER=$_RECALL_QUERY
+  fi
+  CURSOR=${#BUFFER}
+  _RECALL_LAST_BUFFER=$BUFFER
+}
+
+# Returns 0 when Escape has done its job and the original binding should not run.
+function _recall_do_escape() {
+  [[ $CONTEXT == start ]] || return 1
+  local -i shown=$_RECALL_DRAWN
+  _recall_suppress
+  _recall_erase
+  # In vi insert mode Escape is an ordinary editing key; suggestions come back
+  # with the next change instead of staying off for the whole line.
+  [[ $_RECALL_MAIN_KEYMAP == viins || ${KEYMAP-} == viins ]] && return 1
+  _RECALL_DISMISSED=1
+  # A second quick press sends the Escape Escape sequence, which Oh My Zsh binds
+  # to "prefix with sudo". That must not happen to someone closing the list.
+  (( shown ))
+}
+
+function _recall_do_toggle() {
+  if [[ $_RECALL_VIEW == list ]]; then
+    recall-view inline
+  else
+    recall-view list
+  fi
+  (( _RECALL_DRAWN )) || zle -M "Recall: $_RECALL_VIEW view"
+}
+
+# After Up/Down ran as normal history keys, let the next press do so as well.
+function _recall_after_history_move() {
+  local -i result=$?
+  [[ $CONTEXT == start && ${BUFFER-} != "$_RECALL_LAST_BUFFER" ]] && _recall_suppress
+  return $result
+}
+
+# Completion has just filled in the line and may still be showing its own list.
+function _recall_after_yield() {
+  local -i result=$?
+  [[ $CONTEXT == start && $_RECALL_VIEW == list ]] && _recall_suppress
+  return $result
+}
+
+function recall-clear() {
+  _recall_erase
+}
+
+function recall-refresh() {
+  [[ $CONTEXT == start ]] && _recall_render
+  return 0
+}
+
+# Usable at the prompt or in a widget: show or change the view.
 function recall-view() {
-  local requested=${1:-}
-  case "$requested" in
-    inline|list)
-      _RECALL_VIEW=$requested
-      RECALL_VIEW=$requested
-      export RECALL_VIEW
-      ;;
+  case ${1-} in
+    inline|list) _RECALL_VIEW=$1 ;;
     toggle)
-      if [[ "${_RECALL_VIEW:-list}" == list ]]; then
-        _RECALL_VIEW=inline
-      else
-        _RECALL_VIEW=list
-      fi
-      RECALL_VIEW=$_RECALL_VIEW
-      export RECALL_VIEW
+      if [[ $_RECALL_VIEW == list ]]; then _RECALL_VIEW=inline; else _RECALL_VIEW=list; fi
       ;;
-    '')
-      print -- "Recall view: ${_RECALL_VIEW:-list}"
-      return 0
-      ;;
+    '') ;;
     *)
-      print -u2 -- 'Usage: recall-view [inline|list|toggle]'
+      print -ru2 -- 'Usage: recall view [inline|list|toggle]'
       return 2
       ;;
   esac
+  RECALL_VIEW=$_RECALL_VIEW
 
-  if (( ${_RECALL_ZLE_READY:-0} )) && zle >/dev/null 2>&1; then
-    _recall_update_prediction_for_buffer "${BUFFER-}"
-    _recall_render_current_view
-    zle redisplay
+  if (( _RECALL_ACTIVE )) && zle; then
+    _RECALL_DISMISSED=0
+    _RECALL_SUPPRESSED=''
+    _RECALL_LAST_BUFFER=''
+    _recall_update
+    _recall_render
   else
-    print -- "Recall view: ${_RECALL_VIEW}"
+    print -r -- "Recall view: $_RECALL_VIEW"
   fi
 }
-
-function recall-accept-next-word() {
-  local prediction=${_RECALL_CURRENT_PREDICTION-}
-  local suffix part
-  if [ -z "$prediction" ] || (( CURSOR != ${#BUFFER} )); then
-    _recall_delegate_widget right
-    return
-  fi
-  _recall_compute_suffix "${BUFFER-}" "$prediction" >/dev/null
-  suffix=$REPLY
-  [ -z "$suffix" ] && return 0
-
-  if [[ "$suffix" =~ '^[[:space:]]*[^[:space:]]+' ]]; then
-    part=${match[0]}
-  else
-    part=$suffix
-  fi
-  BUFFER+=$part
-  CURSOR=${#BUFFER}
-  _recall_after_buffer_change
-  zle redisplay
-}
-
-function recall-escape() {
-  local keymap=${KEYMAP:-main}
-  if [[ "${_RECALL_VIEW:-list}" == list ]] \
-    || [ -n "${_RECALL_CURRENT_PREDICTION-}" ]; then
-    _RECALL_VIEW=inline
-    _RECALL_CANDIDATES=()
-    _RECALL_SELECTED=1
-    _RECALL_CURRENT_PREDICTION=''
-    _RECALL_CURRENT_SUFFIX=''
-    _RECALL_SUPPRESS_BUFFER=${BUFFER-}
-    _RECALL_LAST_BUFFER=${BUFFER-}
-    _recall_clear_postdisplay
-    # Preserve the normal vi-mode meaning of Escape even when it is also
-    # clearing a prediction.
-    [[ "$keymap" == viins ]] && zle vi-cmd-mode 2>/dev/null || true
-    zle redisplay
-  else
-    _recall_delegate_widget escape
-  fi
-}
-
-function _recall_bind_configured_keys_for_map() {
-  local map=${1:-main}
-  local key
-  local -a right_keys up_keys down_keys accept_keys
-  # Use the terminal's advertised cursor sequences and keep both common
-  # xterm and application-cursor forms. Terminal.app can switch between them
-  # while ZLE is active, depending on the active cursor-key mode.
-  right_keys=("${_RECALL_RIGHT_KEY}" $'\e[C' $'\eOC')
-  up_keys=("${_RECALL_UP_KEY}" $'\e[A' $'\eOA')
-  down_keys=("${_RECALL_DOWN_KEY}" $'\e[B' $'\eOB')
-  accept_keys=($'\r' $'\n')
-  if [[ "${RECALL_RIGHT_ARROW_ACCEPT:-true}" == true ]]; then
-    for key in "${right_keys[@]}"; do
-      [[ -n "$key" ]] && bindkey -M "$map" "$key" recall-accept-suggestion 2>/dev/null || true
-    done
-  fi
-  for key in "${up_keys[@]}"; do
-    [[ -n "$key" ]] && bindkey -M "$map" "$key" recall-previous-suggestion 2>/dev/null || true
-  done
-  for key in "${down_keys[@]}"; do
-    [[ -n "$key" ]] && bindkey -M "$map" "$key" recall-next-suggestion 2>/dev/null || true
-  done
-  for key in "${accept_keys[@]}"; do
-    bindkey -M "$map" "$key" recall-accept-line 2>/dev/null || true
-  done
-  bindkey -M "$map" "$_RECALL_ESCAPE_KEY" recall-escape 2>/dev/null || true
-
-  if [[ "${RECALL_BIND_F2:-true}" == true && -n "${RECALL_F2_KEY-}" ]]; then
-    bindkey -M "$map" "$RECALL_F2_KEY" recall-toggle-view 2>/dev/null || true
-  fi
-  if [[ "${RECALL_BIND_FALLBACK:-true}" == true && -n "${RECALL_FALLBACK_KEY-}" ]]; then
-    bindkey -M "$map" "$RECALL_FALLBACK_KEY" recall-toggle-view 2>/dev/null || true
-  fi
-  if [[ "${RECALL_BIND_TERMINAL:-true}" == true && -n "${RECALL_TERMINAL_KEY-}" ]]; then
-    bindkey -M "$map" "$RECALL_TERMINAL_KEY" recall-toggle-view 2>/dev/null || true
-  fi
-}
-
-function _recall_bind_configured_keys() {
-  local map
-  for map in "${_RECALL_STANDARD_KEYMAPS[@]}"; do
-    _recall_bind_configured_keys_for_map "$map"
-  done
-}
-
-function _recall_rebind_widgets() {
-  (( ${_RECALL_WIDGETS_REGISTERED:-0} )) || return 0
-  _recall_bind_configured_keys
-}
-
-function _recall_register_widgets() {
-  (( ${_RECALL_WIDGETS_REGISTERED:-0} )) && return 0
-
-  _recall_capture_original_widget right "$_RECALL_RIGHT_KEY" forward-char
-  _recall_capture_original_widget up "$_RECALL_UP_KEY" up-line-or-history
-  _recall_capture_original_widget down "$_RECALL_DOWN_KEY" down-line-or-history
-  _recall_capture_original_widget accept $'\r' accept-line
-  _recall_capture_original_widget escape "$_RECALL_ESCAPE_KEY" undefined-key
-
-  zle -N recall-accept-suggestion
-  zle -N recall-accept-line
-  zle -N recall-accept-next-word
-  zle -N recall-toggle-view
-  zle -N recall-next-suggestion
-  zle -N recall-previous-suggestion
-  zle -N recall-escape
-
-  _recall_bind_configured_keys
-  typeset -g _RECALL_WIDGETS_REGISTERED=1
-}
-
-if (( ${_RECALL_ZLE_READY:-0} )); then
-  _recall_register_widgets
-fi

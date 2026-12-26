@@ -1,74 +1,51 @@
-#!/usr/bin/env zsh
-# default configuration for recall
+# Defaults and validation. Nothing here is exported: configuration belongs to
+# this shell, and exporting it would freeze old values into child shells.
 
-: ${RECALL_VIEW:=list}
-: ${RECALL_MAX_RESULTS:=7}
-: ${RECALL_MIN_CHARS:=2}
-: ${RECALL_HISTORY_LIMIT:=10000}
-: ${RECALL_MATCH_MODE:=prefix}
-: ${RECALL_CASE_SENSITIVE:=false}
-: ${RECALL_SHOW_SOURCE:=true}
-: ${RECALL_BIND_F2:=true}
-: ${RECALL_BIND_FALLBACK:=true}
-: ${RECALL_BIND_TERMINAL:=true}
-: ${RECALL_RIGHT_ARROW_ACCEPT:=true}
-: ${RECALL_WRAP_SELECTION:=true}
-: ${RECALL_DEBUG:=false}
-: ${RECALL_LIST_SOURCE:=History}
-# ZLE highlight specifications. Normal rows inherit the terminal profile;
-# selection uses that profile's gray and bright-white palette entries.
-: ${RECALL_INLINE_STYLE:=faint}
-: ${RECALL_LIST_STYLE:=none}
-# ANSI 8 follows the profile's powder-gray palette entry; ANSI 15 keeps the
-# selected row bright and readable in both light and dark profiles.
-: ${RECALL_SELECTED_STYLE:=bg=8,fg=15,bold}
-# Zsh-autosuggestions and Recall both use ZLE's POSTDISPLAY area.  Let
-# Recall own it by default so ListView cannot be replaced by a ghost suffix.
-# Set this to false only if another plugin is intentionally managing that area.
-: ${RECALL_DISABLE_ZSH_AUTOSUGGEST:=true}
+function _recall_is_true() {
+  [[ ${(L)1-} == (true|yes|on|1) ]]
+}
 
-# F2 is not a reliable physical key on Mac laptops because the top row is
-# normally owned by macOS for brightness and other hardware controls.  Keep a
-# plain control-key fallback that is handled entirely by ZLE.  Users can set
-# this to an empty value and disable it with RECALL_BIND_FALLBACK=false.
-if [[ -z ${RECALL_FALLBACK_KEY+x} ]]; then
-  RECALL_FALLBACK_KEY='^X'
-fi
+# Fall back to the default when a numeric setting is not a whole number.
+function _recall_default_number() {
+  [[ ${(P)1-} == <-> ]] || typeset -g "$1=$2"
+}
 
-# A terminal-profile escape sequence is a second, collision-free escape hatch.
-# Apple Terminal can be configured to send this sequence from any unused
-# Command/Option shortcut (see the README).  The plugin binds it by default;
-# no terminal emits it until the user creates that profile mapping.
-if [[ -z ${RECALL_TERMINAL_KEY+x} ]]; then
-  RECALL_TERMINAL_KEY=$'\e[99~'
-fi
+function _recall_configure() {
+  : ${RECALL_VIEW:=list}
+  : ${RECALL_CASE_SENSITIVE:=false}
+  : ${RECALL_SHOW_SOURCE:=true}
+  : ${RECALL_LIST_SOURCE:=History}
+  : ${RECALL_WRAP_SELECTION:=true}
+  : ${RECALL_RIGHT_ARROW_ACCEPT:=true}
+  : ${RECALL_BIND_F2:=true}
+  : ${RECALL_BIND_FALLBACK:=true}
+  : ${RECALL_BIND_TERMINAL:=true}
+  : ${RECALL_BIND_ESCAPE:=true}
+  : ${RECALL_BIND_TAB:=true}
 
-# Friendly alias for users who do not want the setting named after F2.
-if [[ -n ${RECALL_TOGGLE_KEY-} ]]; then
-  RECALL_F2_KEY=$RECALL_TOGGLE_KEY
-fi
+  # ZLE highlight specifications. `auto` picks a muted gray that suits the
+  # number of colours the terminal supports.
+  : ${RECALL_INLINE_STYLE:=auto}
+  : ${RECALL_SOURCE_STYLE:=auto}
+  : ${RECALL_LIST_STYLE:=none}
+  : ${RECALL_SELECTED_STYLE:=bg=8,fg=15,bold}
 
-if [[ -z ${RECALL_F2_KEY+x} ]]; then
-  if (( ${_RECALL_ZLE_READY:-0} )); then
-    RECALL_F2_KEY=${terminfo[kf2]-}
-  else
-    RECALL_F2_KEY=''
-  fi
-fi
+  # zsh-autosuggestions draws in the same place (POSTDISPLAY) as Recall.
+  : ${RECALL_DISABLE_ZSH_AUTOSUGGEST:=true}
 
-if [[ "$RECALL_VIEW" != inline && "$RECALL_VIEW" != list ]]; then
-  RECALL_VIEW=list
-fi
-if [[ "$RECALL_MATCH_MODE" != prefix ]]; then
-  RECALL_MATCH_MODE=prefix
-fi
+  # F2 is a hardware key on Mac laptops, so there is also a control key, and an
+  # otherwise unused sequence that a terminal profile can be told to send. An
+  # empty value turns either of them off.
+  : ${RECALL_FALLBACK_KEY=^X}
+  : ${RECALL_TERMINAL_KEY=$'\e[99~'}
 
-export RECALL_VIEW RECALL_MAX_RESULTS RECALL_MIN_CHARS RECALL_HISTORY_LIMIT
-export RECALL_MATCH_MODE RECALL_CASE_SENSITIVE RECALL_SHOW_SOURCE
-export RECALL_BIND_F2 RECALL_BIND_FALLBACK RECALL_BIND_TERMINAL
-export RECALL_RIGHT_ARROW_ACCEPT
-export RECALL_WRAP_SELECTION RECALL_DEBUG RECALL_LIST_SOURCE
-export RECALL_INLINE_STYLE RECALL_LIST_STYLE RECALL_SELECTED_STYLE
-export RECALL_DISABLE_ZSH_AUTOSUGGEST
-export RECALL_F2_KEY RECALL_TOGGLE_KEY RECALL_FALLBACK_KEY
-export RECALL_TERMINAL_KEY
+  _recall_default_number RECALL_MAX_RESULTS 7
+  _recall_default_number RECALL_MIN_CHARS 2
+  _recall_default_number RECALL_HISTORY_LIMIT 10000
+  (( RECALL_HISTORY_LIMIT > 0 )) || RECALL_HISTORY_LIMIT=1
+  [[ $RECALL_VIEW == (inline|list) ]] || RECALL_VIEW=list
+
+  typeset -g _RECALL_VIEW=$RECALL_VIEW
+  typeset -g _RECALL_STYLES_READY=0
+  _recall_define_keys
+}

@@ -1,142 +1,151 @@
 # Recall
 
-History-backed predictive command suggestions for Zsh.
+History-backed command suggestions for Zsh, in the style of PowerShell's
+PSReadLine.
 
-Recall reads local Zsh history and shows matching commands in a ranked ListView
-by default. Up/Down selects a candidate, Enter executes the selected command,
-and Right Arrow accepts it without executing. Toggle to InlineView when you
-want a single ghost-text suggestion.
+As you type, Recall lists the commands from your history that start the same
+way. Press Down to pick one, or keep typing and ignore it. Prefer a single gray
+suggestion after the cursor? Press F2 to switch to InlineView.
 
-Configuration uses `RECALL_*` variables, internal helpers use `_recall_*`, and
-public ZLE widgets and shell helpers use the `recall-*` prefix.
-
-## Try it from this checkout
-
-```zsh
-source /absolute/path/to/recall/recall.plugin.zsh
+```text
+% git st
+  git status                                              History
+  git stash list                                          History
+  git status --short                                      History
 ```
 
-Open a new line and type a prefix such as `git st`. The command remains in
-`BUFFER` until you press Enter.
+- **Enter only ever runs what is on the command line.** Suggestions are never
+  run unless you put them there.
+- **Your keys keep working.** Up still walks through history, Tab still
+  completes, and Ctrl-R is not touched. Existing bindings are looked up and
+  called whenever Recall does not need the key.
+- **Local.** No network access, nothing stored, and no other programs started
+  while you type.
 
-Run the checks with:
+Recall needs Zsh 5.8 or later and nothing else. It works with or without
+Oh My Zsh, Powerlevel10k, zsh-syntax-highlighting and fzf.
+
+## Keys
+
+| Key | ListView | InlineView |
+| --- | --- | --- |
+| Down | Select the next suggestion and put it on the command line | Normal behavior |
+| Up | Select the previous one; with nothing selected, normal history | Normal behavior |
+| Right (at the end of the line) | Accept the selected or first suggestion | Accept the suggestion |
+| Enter | Run the command line | Run the command line |
+| Escape | Hide suggestions for this line | Hide suggestions for this line |
+| Tab | Hide the list and complete as usual | Complete as usual |
+| F2 or Ctrl-X | Switch to InlineView | Switch to ListView |
+
+Moving past the last suggestion returns to what you typed. In vi mode, Escape
+enters command mode as usual, and suggestions return with your next edit.
+
+To accept one word at a time, bind the optional widget:
 
 ```zsh
-zsh tests/run.zsh
-zsh bin/recall doctor
-zsh bin/recall benchmark
+bindkey '^F' recall-accept-next-word
 ```
 
-## Install from a release archive
+## Install
 
-Build an archive:
-
-```zsh
-zsh packaging/package.zsh
-```
-
-Extract it and source the plugin from the extracted directory:
-
-```zsh
-tar -xzf dist/recall-0.2.0.tar.gz
-source /absolute/path/to/recall-0.2.0/recall.plugin.zsh
-```
-
-## Install with Homebrew
+With Homebrew:
 
 ```zsh
 brew tap noisyqubits/noisyqubits
-brew trust noisyqubits/noisyqubits
 brew install recall
 echo 'source "$(brew --prefix recall)/libexec/recall.plugin.zsh"' >> ~/.zshrc
 ```
 
-Start a new shell after adding the source line. Recall never edits shell
-configuration files automatically.
+From a checkout, or an extracted release archive:
+
+```zsh
+echo 'source /path/to/recall/recall.plugin.zsh' >> ~/.zshrc
+```
+
+Open a new shell afterwards. Put the line near the end of `.zshrc`, after other
+plugins. Recall never edits shell configuration files itself.
 
 ## Configuration
 
-Set values before sourcing the plugin:
+Set any of these before the `source` line. The values shown are the defaults.
 
 ```zsh
+RECALL_VIEW=list                 # list or inline
 RECALL_MAX_RESULTS=7
-RECALL_MIN_CHARS=2
-RECALL_HISTORY_LIMIT=10000
-RECALL_VIEW=list         # list or inline; ListView is the default
-RECALL_DISABLE_ZSH_AUTOSUGGEST=true # keep ListView visible with that plugin
-RECALL_CASE_SENSITIVE=false
-# Theme-aware ZLE highlight specifications (no raw ANSI escapes):
-RECALL_INLINE_STYLE='faint'
-RECALL_LIST_STYLE='none'
-RECALL_SELECTED_STYLE='bg=8,fg=15,bold'
-# Mac-safe fallback; this is enabled by default.
+RECALL_MIN_CHARS=2               # characters to type before suggesting
+RECALL_HISTORY_LIMIT=10000       # most recent history entries to use
+RECALL_CASE_SENSITIVE=false      # other-case matches are listed last
+RECALL_WRAP_SELECTION=true       # Down on the last row goes back to the top
+RECALL_SHOW_SOURCE=true          # the "History" label
+
+# Keys. Set to false to leave a key alone.
+RECALL_RIGHT_ARROW_ACCEPT=true
+RECALL_BIND_ESCAPE=true
+RECALL_BIND_TAB=true
+RECALL_BIND_F2=true
+RECALL_BIND_FALLBACK=true
 RECALL_FALLBACK_KEY='^X'
-# Equivalent friendly alias for an explicit toggle key:
-# RECALL_TOGGLE_KEY='^X'
-# Optional terminal-profile sequence; the README explains the one-time mapping.
-# RECALL_TERMINAL_KEY=$'\e[99~'
-source /absolute/path/to/recall/recall.plugin.zsh
+# RECALL_TOGGLE_KEY='^G'         # use this key instead of F2
+
+# Styles, in the format of ZLE's zle_highlight. `auto` is a readable gray.
+RECALL_INLINE_STYLE=auto
+RECALL_SOURCE_STYLE=auto
+RECALL_LIST_STYLE=none
+RECALL_SELECTED_STYLE='bg=8,fg=15,bold'
+
+RECALL_DISABLE_ZSH_AUTOSUGGEST=true
 ```
 
-Recall leaves list rows on the terminal's normal foreground. The selected `>`
-row uses the profile's powder-gray ANSI 8 background and bright-white ANSI 15
-text, keeping the foreground white in both light and dark profiles. Ghost text
-remains `faint`. The settings also accept explicit ZLE highlight specifications
-such as `fg=cyan` or `bg=blue,fg=white`. Set `NO_COLOR=1` to disable styling.
+Setting `NO_COLOR` turns styling off. zsh-autosuggestions draws in the same
+place as Recall, so it is switched off for the session when both are loaded;
+you can remove it from your configuration.
 
-The plugin does not bind Ctrl-R, change `PROMPT`/`RPROMPT`, or contact a network
-service. It only executes a command after you explicitly press Enter on a
-selected ListView row. `recall doctor` reports likely conflicts with
-zsh-autosuggestions and terminal capability information. To inspect the actual
-bindings in the current interactive shell, run `recall-status`.
+Suggestions are ordered by how often and how recently you used a command.
+Commands that Zsh was told not to remember, for example with
+`HIST_IGNORE_SPACE`, are not suggested, and with `SHARE_HISTORY` commands from
+other open shells are.
 
-Because zsh-autosuggestions and Recall both use ZLE's display suffix, Recall
-disables zsh-autosuggestions by default when it is installed. Set
-`RECALL_DISABLE_ZSH_AUTOSUGGEST=false` if another setup must keep it enabled.
+## The `recall` command
 
-## macOS key input
+```text
+recall view [inline|list|toggle]   Show or change the view
+recall status                      Settings and key bindings in this shell
+recall doctor                      Check for problems and conflicts
+recall benchmark                   Measure latency
+```
 
-On a Mac laptop, the top-row F keys are normally brightness and hardware keys.
-The plugin therefore binds Ctrl-X as a fallback and also reserves the unusual
-escape sequence `Esc [99~` for a terminal-level shortcut. If Ctrl-X is already
-used by another ZLE setup, configure the terminal-level shortcut once:
+## F2 on a Mac
 
-1. In Terminal, open Settings > Profiles > Keyboard and click **Add**.
-2. Choose an unused shortcut such as Command-Shift-P.
-3. Set Action to **Send Escape Sequence** and enter `[99~`.
-4. Start a new shell, source Recall, and run `recall-status`.
+The top row of a Mac laptop sends brightness and volume keys, so press Fn-F2 or
+use Ctrl-X. Ctrl-X is also the first half of shortcuts such as Ctrl-X Ctrl-E.
+Those keep working if you type them without a pause; otherwise choose another
+`RECALL_FALLBACK_KEY`.
 
-The status output must show `recall-toggle-view` for the `terminal` binding in
-`main`, `emacs`, `viins`, and `vicmd`. This is the same two-layer arrangement
-used by Windows Terminal and PSReadLine: the terminal converts a physical key
-into an input sequence, then the line editor maps that sequence to a command.
+You can also map any shortcut in your terminal to Recall by having it send
+`Esc [99~`. In Terminal.app: Settings > Profiles > Keyboard > Add, choose a
+shortcut, set the action to "Send Escape Sequence", and enter `[99~`.
 
-For a completely key-free test or override, run `recall-view inline`,
-`recall-view list`, or `recall-view toggle` at a shell prompt.
+## Limits
 
-## Keybindings
+- Suggestions come from Zsh's own line editor, so they do not appear inside
+  other programs, or in shells on other machines where Recall is not installed.
+- After Escape there is a short pause while Zsh waits to see whether it is the
+  start of another key. `KEYTIMEOUT=10` in `.zshrc` shortens it to 0.1 seconds.
+- Making a window narrower while the list is open redraws the list, but the
+  terminal itself may leave traces of the old, wider lines.
 
-| Key | InlineView | ListView |
-| --- | --- | --- |
-| F2 (or Fn-F2) | Switch to ListView | Switch to InlineView |
-| Ctrl-X | Switch to ListView | Switch to InlineView |
-| Terminal profile key | Switch to ListView | Switch to InlineView |
-| Right Arrow | Accept at end of line | Accept selected command at end of line |
-| Up/Down | Normal Zsh behavior | Previous/next candidate |
-| Escape | Clear prediction | Exit prediction display |
-| Enter | Normal Zsh behavior | Normal Zsh behavior |
-
-The optional widget `recall-accept-next-word` can be bound by the user, for
-example: `bindkey '^F' recall-accept-next-word`.
-
-If Recall is already loaded, you can rebind an alternate toggle key directly:
+## Development
 
 ```zsh
-RECALL_FALLBACK_KEY='^G'
-source /absolute/path/to/recall/recall.plugin.zsh
+zsh tests/run.zsh              # everything; the end-to-end tests need tmux
+zsh tests/e2e.zsh escape vi    # only scenarios with these words in their names
+RECALL_TEST_ZSH=/path/to/zsh zsh tests/run.zsh
 ```
+
+The end-to-end tests type into a real shell in a real terminal emulator. Add a
+scenario there for anything that involves keys or the screen.
 
 ## Uninstall
 
-Remove the Recall `source` line from `.zshrc`, then start a new shell or run
-`exec zsh`. No history or other shell files are modified by uninstalling.
+Remove the `source` line from `.zshrc` and open a new shell. Recall leaves no
+other files behind.

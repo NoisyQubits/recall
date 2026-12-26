@@ -1,157 +1,180 @@
-#!/usr/bin/env zsh
-# Rendering helpers for InlineView and ListView.
+# Drawing. Everything goes through POSTDISPLAY and region_highlight, so ZLE
+# stays in charge of the screen and no escape sequences are written directly.
 
-function _recall_style_suffix() {
-  local suffix=${1:-}
-  # POSTDISPLAY is raw ZLE text, not a prompt.  ANSI bytes placed directly in
-  # it are rendered literally as ^[[...m by macOS Terminal.  Keep the text
-  # plain and apply colour through region_highlight instead.
-  REPLY=$suffix
-  printf '%s' "$suffix"
-}
+typeset -gi _RECALL_DRAWN=0
+typeset -ga _RECALL_SPANS
+typeset -g  _RECALL_MEMO=''
+typeset -g  _RECALL_INLINE_SPEC _RECALL_SOURCE_SPEC _RECALL_LIST_SPEC _RECALL_SELECTED_SPEC
 
-function _recall_clear_region_highlight() {
-  if (( ${+region_highlight} )); then
-    region_highlight=( "${(@)region_highlight:#*memo=recall}" )
-  fi
-}
+# Before 5.9 a memo in region_highlight is misread as part of the style.
+autoload -Uz is-at-least
+is-at-least 5.9 && _RECALL_MEMO=' memo=recall'
 
-function _recall_highlight_postdisplay() {
-  local style=${1:-${RECALL_INLINE_STYLE:-faint}}
-  local buffer=${BUFFER-}
-  local predisplay=${PREDISPLAY-}
-  local display=${POSTDISPLAY-}
-  local -i start=$(( ${#predisplay} + ${#buffer} ))
-  local -i end=$(( start + ${#display} ))
-  if (( ${+region_highlight} )) && (( end > start )); then
-    region_highlight+=( "P${start} ${end} ${style} memo=recall" )
-  fi
-}
+# Turn the configured styles into ones this terminal and zsh can show. Must run
+# inside a widget, where region_highlight is live.
+function _recall_resolve_styles() {
+  (( _RECALL_STYLES_READY )) && return 0
+  local -i colors=${terminfo[colors]:-0}
+  local muted=underline name spec
+  (( colors >= 16 )) && muted='fg=8'
+  (( colors >= 256 )) && muted='fg=244'
 
-function _recall_highlight_selected_list_line() {
-  local -a lines=( "$@" )
-  local buffer=${BUFFER-}
-  local predisplay=${PREDISPLAY-}
-  local -i offset=1 line_start line_end i
-  local selected=${_RECALL_SELECTED:-1}
-  local style=${RECALL_SELECTED_STYLE:-bg=8,fg=15,bold}
-  (( selected < 1 || selected > ${#lines[@]} )) && return 0
-  for (( i=1; i<selected; i++ )); do
-    offset=$(( offset + ${#lines[$i]} + 1 ))
+  # zsh releases up to and including 5.9 silently ignore `faint`, which makes
+  # ghost text look exactly like typed text. Ask zsh whether it understood.
+  local -a saved=( "${region_highlight[@]}" )
+  region_highlight=( '0 1 faint' )
+  local -i has_faint=$(( ${${region_highlight[1]-}[(I)faint]} > 0 ))
+  region_highlight=( "${saved[@]}" )
+
+  for name in INLINE SOURCE LIST SELECTED; do
+    spec=RECALL_${name}_STYLE
+    spec=${(P)spec}
+    [[ $spec == auto ]] && spec=$muted
+    [[ $spec == *faint* ]] && (( ! has_faint )) && spec=${spec//faint/$muted}
+    [[ $spec == 'bg=8,fg=15,bold' ]] && (( colors < 16 )) && spec=standout
+    typeset -g "_RECALL_${name}_SPEC=$spec"
   done
-  line_start=$(( ${#predisplay} + ${#buffer} + offset ))
-  line_end=$(( line_start + ${#lines[$selected]} ))
-  if (( ${+region_highlight} )) && (( line_end > line_start )); then
-    region_highlight+=( "P${line_start} ${line_end} ${style} memo=recall" )
-  fi
+  _RECALL_STYLES_READY=1
 }
 
-function _recall_render_postdisplay() {
-  _recall_clear_region_highlight
-  if [[ "${_RECALL_VIEW:-list}" == list ]]; then
-    _recall_render_list
-    return 0
-  fi
-  local suffix=${_RECALL_CURRENT_SUFFIX:-}
-  if [ -z "$suffix" ]; then
-    _recall_clear_postdisplay
-    return 0
-  fi
-  _recall_style_suffix "$suffix" >/dev/null
-  typeset -g POSTDISPLAY
-  POSTDISPLAY=$REPLY
-  [[ -z "${NO_COLOR-}" ]] && _recall_highlight_postdisplay "${RECALL_INLINE_STYLE:-faint}"
-  return 0
+# Remove only what Recall drew.
+function _recall_erase() {
+  local span
+  for span in "${_RECALL_SPANS[@]}"; do
+    region_highlight=( "${(@)region_highlight:#$span *}" )
+  done
+  _RECALL_SPANS=()
+  (( _RECALL_DRAWN )) && POSTDISPLAY=''
+  _RECALL_DRAWN=0
 }
 
-function _recall_truncate() {
-  local text=${1-}
-  local -i width=${2:-0}
-  local ellipsis='…'
-  if (( width <= 0 )); then
-    REPLY=''
-  elif (( ${#text} <= width )); then
-    REPLY=$text
-  elif (( width == 1 )); then
-    REPLY=$ellipsis
-  else
-    REPLY="${text[1,$(( width - 1 ))]}${ellipsis}"
-  fi
+# Style part of POSTDISPLAY, given 0-based character offsets into it.
+function _recall_highlight() {
+  local -i from=$1 to=$2 base=$(( ${#PREDISPLAY-} + ${#BUFFER} ))
+  local spec=$3
+  [[ -z ${NO_COLOR-} && -n $spec && $spec != none ]] && (( to > from )) || return 0
+  local span="P$(( base + from )) $(( base + to ))"
+  region_highlight+=( "$span $spec$_RECALL_MEMO" )
+  _RECALL_SPANS+=( "$span" )
 }
 
-function _recall_render_list() {
-  _recall_clear_region_highlight
-  local -i count=${#_RECALL_CANDIDATES[@]}
-  if (( count == 0 )); then
-    _recall_clear_postdisplay
-    return 0
+# Set REPLY to an ellipsis the current locale can print.
+function _recall_ellipsis() {
+  REPLY='…'
+  (( ${#REPLY} == 1 )) || REPLY='...'
+}
+
+# Set REPLY to a command as a single printable line.
+function _recall_one_line() {
+  local separator=' ↵ '
+  (( ${#separator} == 3 )) || separator=' \n '
+  REPLY=${1[1,$(( ${COLUMNS:-80} * 2 ))]}
+  REPLY=${REPLY//[[:blank:]]#$'\n'[[:space:]]#/$separator}
+  REPLY=${(V)${REPLY//$'\t'/ }}
+}
+
+# Set REPLY to text cut or padded to exactly this many screen columns, counting
+# wide characters as two.
+function _recall_fit() {
+  local text=$1
+  local -i width=$2
+  if (( ${(m)#text} > width )); then
+    _recall_ellipsis
+    local ellipsis=$REPLY
+    local -i room=$(( width - ${#ellipsis} ))
+    (( room > 0 )) || { room=$width; ellipsis='' }
+    text=${(mr:$room:)text}
+    while (( ${(m)#text} > room )); do text=${text[1,-2]}; done
+    text+=$ellipsis
+  fi
+  local -i padding=$(( width - ${(m)#text} ))
+  (( padding > 0 )) && text+=${(l:$padding:: :):-}
+  REPLY=$text
+}
+
+# Leave at least half of a short window to the prompt and the command.
+function _recall_visible_rows() {
+  local -i lines=${LINES:-0} rows=${#_RECALL_CANDIDATES}
+  (( lines > 0 )) || lines=24
+  lines=$(( lines / 2 ))
+  (( lines > 0 )) || lines=1
+  REPLY=$(( rows < lines ? rows : lines ))
+}
+
+function _recall_draw_inline() {
+  local candidate=${_RECALL_CANDIDATES[1]} REPLY
+  [[ $candidate == "$BUFFER"* ]] || return 0
+  local suffix=${candidate[$(( ${#BUFFER} + 1 )),-1]}
+
+  # Show only the start of a long script; accepting still inserts all of it.
+  local -i max_lines=$(( ${LINES:-24} / 2 )) max_length
+  (( max_lines > 0 )) || max_lines=1
+  max_length=$(( max_lines * ${COLUMNS:-80} ))
+  local -a lines=( "${(@f)suffix}" )
+  if (( ${#lines} > max_lines || ${#suffix} > max_length )); then
+    _recall_ellipsis
+    suffix=${${(F)lines[1,max_lines]}[1,max_length]}$REPLY
   fi
 
-  local -i width=${COLUMNS:-80}
-  (( width < 20 )) && width=80
-  # Do not fill the terminal's last column.  A POSTDISPLAY row that ends
-  # exactly at COLUMNS can autowrap before ZLE's newline, which appears as a
-  # blank line between every candidate in Terminal.app.
-  (( width > 1 )) && (( width-- ))
-  local source=${RECALL_LIST_SOURCE:-History}
-  local -i show_source=1
-  [[ "${RECALL_SHOW_SOURCE:-true}" == true ]] || show_source=0
-  local -i source_width=${#source}
-  local -i i=0 command_width=0 gap=0
-  local marker cmd_display line source_display spaces
-  local -a lines
+  POSTDISPLAY=$suffix
+  _RECALL_DRAWN=1
+  _recall_highlight 0 ${#suffix} "$_RECALL_INLINE_SPEC"
+}
 
-  for (( i=1; i<=count; i++ )); do
+function _recall_draw_list() {
+  local REPLY line marker source='' text=''
+  local -i rows row first=1 offset=0 width text_width
+  _recall_visible_rows
+  rows=$REPLY
+  (( _RECALL_SELECTED > rows )) && first=$(( _RECALL_SELECTED - rows + 1 ))
+
+  # Stay out of the last column: filling it makes some terminals wrap early,
+  # which shows up as blank lines between the rows.
+  width=$(( ${COLUMNS:-80} - 1 ))
+  text_width=$(( width - 2 ))
+  if _recall_is_true "$RECALL_SHOW_SOURCE"; then
+    source="  $RECALL_LIST_SOURCE"
+    if (( text_width - ${(m)#source} >= 20 )); then
+      (( text_width -= ${(m)#source} ))
+    else
+      source=''
+    fi
+  fi
+
+  local -a spans
+  for (( row = first; row < first + rows; row++ )); do
     marker='  '
-    (( i == _RECALL_SELECTED )) && marker='> '
-    command_width=$(( width - ${#marker} - 2 ))
-    if (( show_source )); then
-      command_width=$(( command_width - source_width - 2 ))
-      if (( command_width < 12 )); then
-        show_source=0
-        command_width=$(( width - ${#marker} ))
-      fi
+    (( row == _RECALL_SELECTED )) && marker='> '
+    _recall_one_line "${_RECALL_CANDIDATES[row]}"
+    _recall_fit "$REPLY" $text_width
+    line=$marker$REPLY$source
+    (( offset++ ))
+    if (( row == _RECALL_SELECTED )); then
+      spans+=( "$offset" $(( offset + ${#line} )) "$_RECALL_SELECTED_SPEC" )
+    else
+      spans+=( "$offset" $(( offset + ${#line} - ${#source} )) "$_RECALL_LIST_SPEC" )
+      spans+=( $(( offset + ${#line} - ${#source} )) $(( offset + ${#line} )) "$_RECALL_SOURCE_SPEC" )
     fi
-
-    cmd=${_RECALL_CANDIDATES[$i]}
-    _recall_truncate "$cmd" "$command_width"
-    cmd_display=$REPLY
-    line="${marker}${cmd_display}"
-
-    if (( show_source )); then
-      gap=$(( width - ${#line} - source_width ))
-      if (( gap < 2 )); then
-        show_source=0
-      else
-        spaces=${(l:$(( gap - 1 )):: :)${:-}}
-        line+="$spaces ${source}"
-      fi
-    fi
-
-    lines+=("$line")
+    (( offset += ${#line} ))
+    text+=$'\n'$line
   done
 
-  typeset -g POSTDISPLAY
-  POSTDISPLAY=$'\n'"${lines[1]}"
-  for (( i=2; i<=${#lines[@]}; i++ )); do
-    POSTDISPLAY+=$'\n'"${lines[$i]}"
+  POSTDISPLAY=$text
+  _RECALL_DRAWN=1
+  local from to spec
+  for from to spec in "${spans[@]}"; do
+    _recall_highlight $from $to "$spec"
   done
-  if [[ -z "${NO_COLOR-}" ]]; then
-    _recall_highlight_postdisplay "${RECALL_LIST_STYLE:-none}"
-    _recall_highlight_selected_list_line "${lines[@]}"
-  fi
-  return 0
 }
 
-function _recall_render_current_view() {
-  if [[ "${_RECALL_VIEW:-list}" == list ]]; then
-    _recall_render_list
+function _recall_render() {
+  _recall_erase
+  _recall_is_visible || return 0
+  local REPLY
+  _recall_current_view
+  if [[ $REPLY == list ]]; then
+    _recall_draw_list
   else
-    _recall_render_postdisplay
+    _recall_draw_inline
   fi
-}
-
-function _recall_clear_postdisplay() {
-  typeset -g POSTDISPLAY=''
-  _recall_clear_region_highlight
 }

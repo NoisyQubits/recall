@@ -1,42 +1,6 @@
 #!/usr/bin/env zsh
-set -euo pipefail
+# Command-line entry point. A shell that has loaded the plugin uses the
+# function of the same name instead; both are defined in lib/compat.zsh.
 
-thisdir=${0:A:h:h}
-source "$thisdir/recall.plugin.zsh"
-
-function _recall_cli_benchmark() {
-  local benchmark="$thisdir/tests/bench_hotpath.zsh"
-  if [[ ! -r "$benchmark" ]]; then
-    print -u2 -- "Benchmark script not found: $benchmark"
-    return 1
-  fi
-  zsh "$benchmark"
-}
-
-cmd=${1:-help}
-case $cmd in
-  version)
-    print "recall $RECALL_VERSION"
-    ;;
-  help)
-    cat <<'EOF'
-Usage: recall <command>
-
-Commands:
-  help       Show this help
-  version    Show version
-  doctor     Check Zsh, terminal, ZLE, and plugin compatibility
-  benchmark  Measure cached history prediction latency
-EOF
-    ;;
-  doctor)
-    _recall_doctor_inlineview_checks
-    ;;
-  benchmark)
-    _recall_cli_benchmark
-    ;;
-  *)
-    print -u2 "Unknown command: $cmd"
-    exit 2
-    ;;
-esac
+source "${0:A:h:h}/recall.plugin.zsh" || exit 1
+recall "$@"

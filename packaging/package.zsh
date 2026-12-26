@@ -4,7 +4,7 @@ set -euo pipefail
 root=${0:A:h:h}
 source "$root/recall.plugin.zsh"
 version=$RECALL_VERSION
-outdir=${1:-$root/dist}
+outdir=${${1:-$root/dist}:A}
 stage=$(mktemp -d "${TMPDIR:-/tmp}/recall-package.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 
@@ -19,10 +19,7 @@ cp "$root/README.md" "$root/CHANGELOG.md" "$root/LICENSE" \
 cp -R "$root/lib" "$package_root/"
 cp "$root/bin/recall" "$package_root/bin/"
 
-for test_file in run test_history test_ranking test_inline test_regressions test_views manual_inline_check bench_hotpath; do
-  cp "$root/tests/${test_file}.zsh" "$package_root/tests/"
-done
-cp -R "$root/tests/fixtures" "$package_root/tests/"
+cp "$root"/tests/*.zsh "$package_root/tests/"
 
 # Homebrew installs this packaged tree into libexec. Verify the clean-shell
 # defaults from the staged artifact itself so a release cannot accidentally
@@ -31,16 +28,18 @@ env -u RECALL_INLINE_STYLE -u RECALL_LIST_STYLE -u RECALL_SELECTED_STYLE \
   zsh -f -c '
     set -euo pipefail
     source "$1/recall.plugin.zsh"
-    [[ "$RECALL_INLINE_STYLE" == faint ]]
+    [[ "$RECALL_INLINE_STYLE" == auto ]]
     [[ "$RECALL_LIST_STYLE" == none ]]
     [[ "$RECALL_SELECTED_STYLE" == "bg=8,fg=15,bold" ]]
   ' zsh "$package_root"
 
 tar -czf "$archive" -C "$stage" "$package_name"
+# Record a bare file name, so that `shasum -c` works wherever it is downloaded.
+cd "$outdir"
 if (( $+commands[shasum] )); then
-  shasum -a 256 "$archive" > "$archive.sha256"
+  shasum -a 256 "${archive:t}" > "$archive.sha256"
 else
-  sha256sum "$archive" > "$archive.sha256"
+  sha256sum "${archive:t}" > "$archive.sha256"
 fi
 
 print "Created: $archive"

@@ -1,41 +1,25 @@
 #!/usr/bin/env zsh
-set -euo pipefail
-thisdir=${0:A:h}
-echo "Running recall tests"
+# Run every check. The parts are independent, so they run at the same time.
 
-echo "[TEST] history"
-if zsh "$thisdir/test_history.zsh"; then
-	echo "[PASS] history"
-else
-	echo "[FAIL] history"; exit 1
-fi
+emulate zsh
+root=${0:A:h:h}
+zsh_bin=${RECALL_TEST_ZSH:-zsh}
+logs=$(mktemp -d "${TMPDIR:-/tmp}/recall-tests.XXXXXX")
+trap 'rm -rf "$logs"' EXIT
 
-echo "[TEST] ranking"
-if zsh "$thisdir/test_ranking.zsh"; then
-	echo "[PASS] ranking"
-else
-	echo "[FAIL] ranking"; exit 1
-fi
+suites=( test_history test_ranking test_render e2e )
+typeset -A jobs
+for suite in $suites; do
+  "$zsh_bin" -f "$root/tests/$suite.zsh" > $logs/$suite 2>&1 &
+  jobs[$suite]="$!"   # unquoted, zsh would store a literal $!
+done
 
-echo "[TEST] regressions"
-if zsh "$thisdir/test_regressions.zsh"; then
-	echo "[PASS] regressions"
-else
-	echo "[FAIL] regressions"; exit 1
-fi
+typeset -i failed=0
+for suite in $suites; do
+  wait $jobs[$suite] && result=PASS || { result=FAIL; failed=1 }
+  cat $logs/$suite
+  print -r -- "[$result] $suite"
+done
 
-echo "[TEST] inline"
-if zsh "$thisdir/test_inline.zsh"; then
-	echo "[PASS] inline"
-else
-	echo "[FAIL] inline"; exit 1
-fi
-
-echo "[TEST] views"
-if zsh "$thisdir/test_views.zsh"; then
-	echo "[PASS] views"
-else
-	echo "[FAIL] views"; exit 1
-fi
-
-echo "All tests passed"
+(( failed )) && { print 'Some tests failed'; exit 1 }
+print 'All tests passed'
